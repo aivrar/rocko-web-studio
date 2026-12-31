@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Rocko Web Studio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-pane="artboard">
+  <div class="workbench" id="workbench">
+    <!-- Top Blueprint Toolbar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-group topbar-brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+            <rect x="2.25" y="2.25" width="15.5" height="15.5" rx="3" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="2.5" y1="7" x2="17.5" y2="7" stroke="currentColor" stroke-width="1.5"/>
+            <line x1="8" y1="7" x2="8" y2="17.5" stroke="currentColor" stroke-width="1.5"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <h1 class="brand-title">Rocko Web Studio</h1>
+          <span class="conn-pill" id="conn-pill" aria-live="polite" data-state="connecting">Connecting</span>
+        </div>
+        <label class="sr-only" for="site-select">Active site</label>
+        <select class="control-select site-select" id="site-select" aria-label="Active site"></select>
+        <button type="button" class="btn btn-ghost btn-icon-lead" id="btn-new-site" title="Create new site">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span>New Site</span>
+        </button>
+      </div>
+
+      <!-- Responsive Viewport Ruler -->
+      <div class="topbar-group viewport-ruler" role="group" aria-label="Viewport preview width">
+        <button type="button" class="seg-btn" data-viewport="375" aria-pressed="false" title="Mobile preview (key 1)">
+          <span class="tabular">375px</span>
+        </button>
+        <button type="button" class="seg-btn" data-viewport="768" aria-pressed="false" title="Tablet preview (key 2)">
+          <span class="tabular">768px</span>
+        </button>
+        <button type="button" class="seg-btn" data-viewport="1440" aria-pressed="true" title="Desktop preview (key 3)">
+          <span class="tabular">1440px</span>
+        </button>
+      </div>
+
+      <!-- Quality Gate Meters + Ship CTA -->
+      <div class="topbar-group topbar-meters">
+        <button type="button" class="meter-pill" id="meter-seo" title="Inspect SEO audit">
+          <span class="meter-label">SEO</span>
+          <span class="meter-value tabular" id="meter-seo-val">--</span>
+        </button>
+        <button type="button" class="meter-pill" id="meter-wcag" title="Inspect WCAG 2.2 audit">
+          <span class="meter-label">WCAG</span>
+          <span class="meter-value tabular" id="meter-wcag-val">--</span>
+        </button>
+        <span class="rev-chip tabular" id="rev-chip" title="Current site revision">rev --</span>
+        <button type="button" class="btn btn-primary" id="btn-quick-export">
+          <span>Export Bundle</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Inline Error / Revision Conflict Banner -->
+    <div class="alert-banner" id="alert-banner" role="alert" hidden>
+      <span class="alert-text" id="alert-text"></span>
+      <div class="alert-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-alert-reload" hidden>Reload Latest</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-alert-dismiss">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- Compact Viewport Pane Switcher (visible on mobile/narrow Canvas) -->
+    <nav class="mobile-pane-bar" aria-label="Workbench panes">
+      <button type="button" class="mobile-pane-btn" data-pane-target="structure" aria-pressed="false">Structure</button>
+      <button type="button" class="mobile-pane-btn" data-pane-target="artboard" aria-pressed="true">Artboard</button>
+      <button type="button" class="mobile-pane-btn" data-pane-target="inspector" aria-pressed="false">Inspector</button>
+    </nav>
+
+    <!-- Main 3-Pane Architectural Drafting Workspace -->
+    <div class="workspace-grid">
+      <!-- Left Rail: Site Structure, Section Stack, Component Presets -->
+      <aside class="rail rail-left" id="pane-structure" aria-label="Site structure">
+        <section class="rail-block">
+          <div class="rail-header">
+            <h2 class="rail-eyebrow">Pages</h2>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-new-page">+ Page</button>
+          </div>
+          <ul class="nav-list" id="page-list" role="list"></ul>
+        </section>
+
+        <section class="rail-block rail-block-grow">
+          <div class="rail-header">
+            <h2 class="rail-eyebrow">Section Stack</h2>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-add-section">+ Section</button>
+          </div>
+          <ul class="section-stack" id="section-stack" role="list"></ul>
+        </section>
+
+        <section class="rail-block">
+          <div class="rail-header">
+            <h2 class="rail-eyebrow">Component Library</h2>
+            <span class="count-tag tabular" id="preset-count">0</span>
+          </div>
+          <div class="preset-list" id="preset-list"></div>
+        </section>
+      </aside>
+
+      <!-- Center Stage: Responsive Artboard Preview -->
+      <main class="stage" id="pane-artboard" aria-label="Responsive site preview">
+        <div class="stage-ruler">
+          <div class="stage-ruler-left">
+            <span class="stage-route mono" id="stage-route">/</span>
+            <span class="stage-meta" id="stage-title-preview">Loading site...</span>
+          </div>
+          <div class="stage-ruler-right">
+            <span class="stage-dim tabular mono" id="stage-dim-label">1440px</span>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-refresh">Sync</button>
+          </div>
+        </div>
+
+        <div class="artboard-canvas" id="artboard-canvas" tabindex="0" role="region" aria-label="Scrollable site preview">
+          <div class="artboard-frame" id="artboard-frame" data-viewport="1440">
+            <div class="pv-site" id="pv-site">
+              <div class="empty-state" id="artboard-loading">
+                <p class="empty-title">Loading drafting board...</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right Rail: Tabbed Inspector -->
+      <aside class="rail rail-right" id="pane-inspector" aria-label="Inspector">
+        <div class="inspector-tabs" role="tablist" aria-label="Inspector panels">
+          <button type="button" role="tab" class="tab-btn" id="tab-section" aria-controls="panel-section" data-tab="section" aria-selected="true">Section</button>
+          <button type="button" role="tab" class="tab-btn" id="tab-tokens" aria-controls="panel-tokens" data-tab="tokens" tabindex="-1" aria-selected="false">Tokens</button>
+          <button type="button" role="tab" class="tab-btn" id="tab-audits" aria-controls="panel-audits" data-tab="audits" tabindex="-1" aria-selected="false">Audits</button>
+          <button type="button" role="tab" class="tab-btn" id="tab-assets" aria-controls="panel-assets" data-tab="assets" tabindex="-1" aria-selected="false">Assets</button>
+          <button type="button" role="tab" class="tab-btn" id="tab-ship" aria-controls="panel-ship" data-tab="ship" tabindex="-1" aria-selected="false">Ship</button>
+        </div>
+
+        <div class="inspector-body">
+          <!-- TAB 1: Section & Page Metadata Editor -->
+          <div class="inspector-panel" id="panel-section" role="tabpanel" aria-labelledby="tab-section" tabindex="0">
+            <div class="panel-group" id="section-editor-wrap">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Selected Section</h2>
+                <span class="mono muted-tag" id="selected-section-id">None</span>
+              </div>
+              <form class="form-stack" id="section-form">
+                <div class="field-row-2">
+                  <label class="field">
+                    <span class="field-label">Section Type</span>
+                    <select class="control-select" id="sec-kind" name="kind">
+                      <option value="hero">Hero</option>
+                      <option value="features_bento">Features Bento</option>
+                      <option value="metrics">Metrics</option>
+                      <option value="pricing">Pricing</option>
+                      <option value="faq">FAQ</option>
+                      <option value="docs_split">Docs Split</option>
+                      <option value="changelog">Changelog</option>
+                      <option value="cta">CTA Banner</option>
+                      <option value="footer">Footer</option>
+                    </select>
+                  </label>
+                  <label class="field field-toggle">
+                    <span class="field-label">Visibility</span>
+                    <span class="check-row">
+                      <input type="checkbox" id="sec-visible" name="visible" checked>
+                      <span>Visible on page</span>
+                    </span>
+                  </label>
+                </div>
+
+                <label class="field">
+                  <span class="field-label">Eyebrow</span>
+                  <input type="text" class="control-input" id="sec-eyebrow" name="eyebrow" maxlength="120" placeholder="RELEASE 1.5">
+                </label>
+
+                <label class="field">
+                  <span class="field-label">Heading</span>
+                  <input type="text" class="control-input" id="sec-heading" name="heading" maxlength="240" placeholder="Section headline">
+                </label>
+
+                <label class="field">
+                  <span class="field-label">Subheading</span>
+                  <textarea class="control-textarea" id="sec-subheading" name="subheading" rows="2" maxlength="600" placeholder="Concise lead copy"></textarea>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">Body Copy</span>
+                  <textarea class="control-textarea" id="sec-body" name="body" rows="2" maxlength="4000" placeholder="Optional supporting paragraph"></textarea>
+                </label>
+
+                <div class="field-row-2">
+                  <label class="field">
+                    <span class="field-label">CTA Label</span>
+                    <input type="text" class="control-input" id="sec-cta-label" name="cta_label" maxlength="120" placeholder="Read Docs">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">CTA Target</span>
+                    <input type="text" class="control-input mono" id="sec-cta-href" name="cta_href" maxlength="240" placeholder="docs.html">
+                  </label>
+                </div>
+
+                <div class="subpanel">
+                  <div class="rail-header">
+                    <span class="field-label">Structured Items</span>
+                    <button type="button" class="btn btn-ghost btn-xs" id="btn-add-item">+ Item</button>
+                  </div>
+                  <div class="items-editor" id="sec-items-editor"></div>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" id="btn-save-section">Save Section</button>
+                  <button type="button" class="btn btn-ghost" id="btn-save-preset">Save as Preset</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="panel-divider"></div>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Page SEO &amp; Meta</h2>
+                <span class="mono muted-tag" id="page-slug-badge">index</span>
+              </div>
+              <form class="form-stack" id="page-meta-form">
+                <label class="field">
+                  <span class="field-label">Document Title <span class="char-counter tabular" id="title-char-count">0 / 60</span></span>
+                  <input type="text" class="control-input" id="page-title" required name="title" maxlength="160">
+                </label>
+                <label class="field">
+                  <span class="field-label">Meta Description <span class="char-counter tabular" id="meta-char-count">0 / 160</span></span>
+                  <textarea class="control-textarea" id="page-meta" name="meta_description" rows="2" maxlength="320"></textarea>
+                </label>
+                <div class="field-row-2">
+                  <label class="field">
+                    <span class="field-label">Canonical Path</span>
+                    <input type="text" class="control-input mono" id="page-canonical" name="canonical_path" maxlength="240">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">OG Image</span>
+                    <input type="text" class="control-input mono" id="page-og" name="og_image" maxlength="240">
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-secondary">Update Page Meta</button>
+                  <button type="button" class="btn btn-danger-ghost" id="btn-delete-page">Delete Page</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- TAB 2: Design Tokens + Live WCAG 2.2 Contrast Meter -->
+          <div class="inspector-panel" id="panel-tokens" role="tabpanel" aria-labelledby="tab-tokens" tabindex="0" hidden>
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Theme Presets</h2>
+              </div>
+              <div class="preset-chips" id="theme-preset-grid">
+                <button type="button" class="preset-chip" data-theme-preset="blueprint-slate">Blueprint Slate</button>
+                <button type="button" class="preset-chip" data-theme-preset="editorial-paper">Editorial Paper</button>
+                <button type="button" class="preset-chip" data-theme-preset="terminal-moss">Terminal Moss</button>
+                <button type="button" class="preset-chip" data-theme-preset="studio-sand">Studio Sand</button>
+              </div>
+            </div>
+
+            <form class="form-stack" id="tokens-form">
+              <div class="token-well">
+                <div class="rail-header">
+                  <h2 class="rail-eyebrow">Semantic Color Tokens</h2>
+                </div>
+                <div class="token-color-grid" id="token-color-grid"></div>
+              </div>
+
+              <div class="token-well">
+                <div class="rail-header">
+                  <h2 class="rail-eyebrow">Geometry &amp; Type Scale</h2>
+                </div>
+                <div class="field-row-2">
+                  <label class="field">
+                    <span class="field-label">Radius SM (px)</span>
+                    <input type="number" class="control-input tabular" id="tok-radius-sm" required min="0" max="24">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Radius MD (px)</span>
+                    <input type="number" class="control-input tabular" id="tok-radius-md" required min="0" max="32">
+                  </label>
+                </div>
+                <div class="field-row-2">
+                  <label class="field">
+                    <span class="field-label">Space Unit (px)</span>
+                    <input type="number" class="control-input tabular" id="tok-space-unit" required min="4" max="16">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Type Scale Ratio</span>
+                    <input type="number" class="control-input tabular" id="tok-font-scale" required min="1.05" max="1.6" step="0.001">
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Apply Tokens &amp; Verify WCAG</button>
+              </div>
+            </form>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">WCAG 2.2 Contrast Ledger</h2>
+                <span class="wcag-badge" id="wcag-overall-badge" aria-live="polite">--</span>
+              </div>
+              <div class="contrast-list" id="contrast-list"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: SEO & WCAG 2.2 Automated Audits -->
+          <div class="inspector-panel" id="panel-audits" role="tabpanel" aria-labelledby="tab-audits" tabindex="0" hidden>
+            <div class="audit-hero-row">
+              <div class="audit-score-card">
+                <span class="rail-eyebrow">SEO Health</span>
+                <div class="audit-big-num tabular" id="audit-seo-score">--</div>
+                <span class="audit-sub" id="audit-seo-grade">Waiting...</span>
+              </div>
+              <div class="audit-score-card">
+                <span class="rail-eyebrow">WCAG 2.2</span>
+                <div class="audit-big-num tabular" id="audit-a11y-score">--</div>
+                <span class="audit-sub" id="audit-a11y-level">Waiting...</span>
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" class="btn btn-primary" id="btn-run-audits">Re-Run SEO + WCAG Audits</button>
+            </div>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">SEO Findings</h2>
+                <span class="count-tag tabular" id="seo-issue-count">0</span>
+              </div>
+              <div class="issue-list" id="seo-issue-list"></div>
+            </div>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Accessibility Findings</h2>
+                <span class="count-tag tabular" id="a11y-issue-count">0</span>
+              </div>
+              <div class="issue-list" id="a11y-issue-list"></div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Local Static Asset Registry -->
+          <div class="inspector-panel" id="panel-assets" role="tabpanel" aria-labelledby="tab-assets" tabindex="0" hidden>
+            <form class="form-stack" id="asset-form">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Register Local Asset</h2>
+              </div>
+              <label class="field">
+                <span class="field-label">Relative Asset Path</span>
+                <input type="text" class="control-input mono" id="asset-path" maxlength="180" placeholder="assets/hero-workbench.png" required>
+              </label>
+              <label class="field">
+                <span class="field-label">Accessible Alt Text</span>
+                <input type="text" class="control-input" id="asset-alt" maxlength="300" placeholder="Describe what the visual depicts">
+              </label>
+              <div class="field-row-3">
+                <label class="field">
+                  <span class="field-label">Width</span>
+                  <input type="number" class="control-input tabular" id="asset-width" min="0" max="16384" value="1200">
+                </label>
+                <label class="field">
+                  <span class="field-label">Height</span>
+                  <input type="number" class="control-input tabular" id="asset-height" min="0" max="16384" value="630">
+                </label>
+                <label class="field">
+                  <span class="field-label">Role</span>
+                  <select class="control-select" id="asset-role">
+                    <option value="hero">Hero</option>
+                    <option value="og">OpenGraph</option>
+                    <option value="diagram">Diagram</option>
+                    <option value="gallery">Gallery</option>
+                    <option value="icon">Icon</option>
+                    <option value="avatar">Avatar</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Asset Reference</button>
+            </form>
+
+            <div class="recommendation-box" id="asset-recs" aria-live="polite" hidden></div>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Registered Assets</h2>
+                <span class="count-tag tabular" id="asset-count">0</span>
+              </div>
+              <div class="asset-list" id="asset-list"></div>
+            </div>
+          </div>
+
+          <!-- TAB 5: Snapshots, Diffs, Static Export & Co-Drive Log -->
+          <div class="inspector-panel" id="panel-ship" role="tabpanel" aria-labelledby="tab-ship" tabindex="0" hidden>
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Static HTML5 Bundle Export</h2>
+                <span class="wcag-badge" id="preflight-badge">Checking</span>
+              </div>
+              <form class="form-stack" id="export-form">
+                <label class="field">
+                  <span class="field-label">Safe Export Subfolder (under data/exports) or off-C: path</span>
+                  <input type="text" class="control-input mono" id="export-dir" required maxlength="240" value="launch-site" placeholder="launch-site">
+                </label>
+                <div class="form-actions">
+                  <button type="button" class="btn btn-secondary" id="btn-export-preview">Compile Preview</button>
+                  <button type="submit" class="btn btn-primary" id="btn-export-disk">Write Bundle</button>
+                </div>
+              </form>
+              <div class="export-result" id="export-result" aria-live="polite"></div>
+            </div>
+
+            <div class="panel-divider"></div>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Snapshots &amp; Diff Ledger</h2>
+              </div>
+              <form class="form-stack" id="snapshot-form">
+                <div class="field-row-2">
+                  <input type="text" class="control-input mono" id="snap-name" aria-label="Snapshot name" maxlength="64" placeholder="v2-launch-copy" required>
+                  <button type="submit" class="btn btn-secondary">Save Snapshot</button>
+                </div>
+                <input type="text" class="control-input" id="snap-note" aria-label="Snapshot note" maxlength="300" placeholder="Optional milestone note">
+              </form>
+              <div class="diff-controls">
+                <select class="control-select" id="diff-from" aria-label="From snapshot"></select>
+                <select class="control-select" id="diff-to" aria-label="To snapshot"></select>
+                <button type="button" class="btn btn-ghost" id="btn-run-diff">Diff</button>
+              </div>
+              <div class="diff-output" id="diff-output" aria-live="polite"></div>
+            </div>
+
+            <div class="panel-divider"></div>
+
+            <div class="panel-group">
+              <div class="rail-header">
+                <h2 class="rail-eyebrow">Co-Drive Activity</h2>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-clear-activity">Clear</button>
+              </div>
+              <ul class="activity-list" id="activity-list" role="list"></ul>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Native Modal: Create New Site -->
+  <dialog class="studio-dialog" id="dialog-new-site" aria-labelledby="dlg-site-title">
+    <form class="dialog-form" id="form-new-site" method="dialog">
+      <div class="dialog-header">
+        <h2 id="dlg-site-title">Create New Static Site</h2>
+        <button type="button" class="btn btn-ghost btn-xs dialog-close" data-close-dialog="dialog-new-site">Close</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span class="field-label">Site Title</span>
+          <input type="text" class="control-input" id="new-site-title" required maxlength="120" placeholder="Acme Documentation Portal">
+        </label>
+        <label class="field">
+          <span class="field-label">Canonical Base URL</span>
+          <input type="url" class="control-input mono" id="new-site-url" value="https://example.com" maxlength="240">
+        </label>
+        <label class="field">
+          <span class="field-label">Description</span>
+          <textarea class="control-textarea" id="new-site-desc" rows="2" maxlength="500" placeholder="Fast offline-first documentation and product site."></textarea>
+        </label>
+        <label class="field">
+          <span class="field-label">Theme Preset</span>
+          <select class="control-select" id="new-site-preset">
+            <option value="blueprint-slate">Blueprint Slate (Dark)</option>
+            <option value="editorial-paper">Editorial Paper (Light)</option>
+            <option value="terminal-moss">Terminal Moss (Dark)</option>
+            <option value="studio-sand">Studio Sand (Warm Light)</option>
+          </select>
+        </label>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog="dialog-new-site">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create Site</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Create New Page -->
+  <dialog class="studio-dialog" id="dialog-new-page" aria-labelledby="dlg-page-title">
+    <form class="dialog-form" id="form-new-page" method="dialog">
+      <div class="dialog-header">
+        <h2 id="dlg-page-title">Add New Page</h2>
+        <button type="button" class="btn btn-ghost btn-xs dialog-close" data-close-dialog="dialog-new-page">Close</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span class="field-label">Page Slug</span>
+          <input type="text" class="control-input mono" id="new-page-slug" pattern="[a-z0-9][a-z0-9\-]{0,63}" title="Use lowercase letters, numbers and hyphens" required maxlength="64" placeholder="pricing">
+        </label>
+        <label class="field">
+          <span class="field-label">Document Title (30-60 chars)</span>
+          <input type="text" class="control-input" id="new-page-title" required maxlength="160" placeholder="Pricing & Packaging — Agent Rocko Studio">
+        </label>
+        <label class="field">
+          <span class="field-label">Meta Description (80-160 chars)</span>
+          <textarea class="control-textarea" id="new-page-meta" rows="2" maxlength="320" placeholder="Transparent local-first packaging and static site deployment capabilities for engineering teams."></textarea>
+        </label>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog="dialog-new-page">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create Page</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Add New Section -->
+  <dialog class="studio-dialog" id="dialog-new-section" aria-labelledby="dlg-sec-title">
+    <form class="dialog-form" id="form-new-section" method="dialog">
+      <div class="dialog-header">
+        <h2 id="dlg-sec-title">Add Semantic Section</h2>
+        <button type="button" class="btn btn-ghost btn-xs dialog-close" data-close-dialog="dialog-new-section">Close</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span class="field-label">Section Type</span>
+          <select class="control-select" id="new-sec-kind">
+            <option value="hero">Hero</option>
+            <option value="features_bento">Features Bento</option>
+            <option value="metrics">Metrics</option>
+            <option value="pricing">Pricing</option>
+            <option value="faq">FAQ</option>
+            <option value="docs_split">Docs Split</option>
+            <option value="changelog">Changelog</option>
+            <option value="cta">CTA Banner</option>
+            <option value="footer">Footer</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">Heading</span>
+          <input type="text" class="control-input" id="new-sec-heading" required maxlength="240" placeholder="Clear semantic heading">
+        </label>
+        <label class="field">
+          <span class="field-label">Subheading</span>
+          <textarea class="control-textarea" id="new-sec-sub" rows="2" maxlength="600" placeholder="Supporting explanation for this section."></textarea>
+        </label>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog="dialog-new-section">Cancel</button>
+        <button type="submit" class="btn btn-primary">Add Section</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

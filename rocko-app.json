@@ -1,0 +1,1261 @@
+{
+  "schema_version": 1,
+  "app_id": "rocko-web-studio",
+  "name": "Rocko Web Studio",
+  "version": "0.1.0",
+  "description": "Visual static site, section library, design-token, SEO & WCAG 2.2 accessibility workbench with zero-dependency multi-page static HTML/CSS/sitemap export.",
+  "tier": 2,
+  "uses_rocko_components": [],
+  "isolate_from_shared": true,
+  "python": {
+    "version": "3.14.7",
+    "entrypoint": "src/main.py",
+    "requirements": [],
+    "allow_source_builds": false
+  },
+  "resources": {
+    "gpu": false,
+    "min_vram_mb": 0,
+    "max_timeout_seconds": 300
+  },
+  "ui": {
+    "entrypoint": "ui/index.html"
+  },
+  "permissions": [
+    "data.read",
+    "data.write",
+    "workspace.write"
+  ],
+  "tools": [
+    {
+      "name": "site_list",
+      "description": "List site projects with page count, section count, asset count, snapshot count, computed audit score, and revision.",
+      "handler": "python",
+      "permissions": ["data.read"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum number of sites to return."
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "total": { "type": "integer" },
+          "sites": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "base_url": { "type": "string" },
+                "description": { "type": "string" },
+                "theme_preset": { "type": "string" },
+                "page_count": { "type": "integer" },
+                "section_count": { "type": "integer" },
+                "asset_count": { "type": "integer" },
+                "snapshot_count": { "type": "integer" },
+                "last_audit_score": { "type": "integer" },
+                "revision": { "type": "integer" },
+                "updated_at": { "type": "string" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "site_create",
+      "description": "Create a new static site project with title, canonical base_url, description, and accessible theme preset.",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "maxLength": 120, "description": "Display title for the site." },
+          "site_id": { "type": "string", "maxLength": 64, "description": "Optional kebab-case site identifier." },
+          "base_url": { "type": "string", "maxLength": 240, "description": "Canonical HTTPS origin for sitemap and OpenGraph URLs." },
+          "description": { "type": "string", "maxLength": 500, "description": "Short site summary." },
+          "theme_preset": {
+            "type": "string",
+            "enum": ["blueprint-slate", "editorial-paper", "terminal-moss", "studio-sand"],
+            "description": "Starting semantic design token preset."
+          },
+          "seed_starter_sections": { "type": "boolean", "description": "Seed an initial hero section on the index page." },
+          "actor": { "type": "string", "maxLength": 64, "description": "Human or agent actor label." }
+        },
+        "required": ["title"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "revision": { "type": "integer" },
+          "site": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "base_url": { "type": "string" },
+              "description": { "type": "string" },
+              "theme_preset": { "type": "string" },
+              "revision": { "type": "integer" },
+              "last_audit_score": { "type": "integer" },
+              "created_at": { "type": "string" },
+              "updated_at": { "type": "string" }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "site_get",
+      "description": "Fetch full site details including pages, ordered sections, design tokens, WCAG contrast report, assets, snapshots, and revision.",
+      "handler": "python",
+      "permissions": ["data.read"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_id": { "type": "string", "maxLength": 64, "description": "Target site ID (defaults to active site)." },
+          "chunk_offset": { "type": "integer", "minimum": 0, "description": "For a truncated site, read complete JSON in chunks starting at 0. Follow next_offset until zero and verify a constant content_hash." }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "chunk": { "type": "string" },
+          "next_offset": { "type": "integer" },
+          "content_hash": { "type": "string" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "revision": { "type": "integer" },
+          "site": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "base_url": { "type": "string" },
+              "description": { "type": "string" },
+              "theme_preset": { "type": "string" },
+              "revision": { "type": "integer" },
+              "last_audit_score": { "type": "integer" },
+              "created_at": { "type": "string" },
+              "updated_at": { "type": "string" }
+            }
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "surface": { "type": "string" },
+              "panel": { "type": "string" },
+              "inset": { "type": "string" },
+              "ink": { "type": "string" },
+              "muted": { "type": "string" },
+              "accent": { "type": "string" },
+              "accent_ink": { "type": "string" },
+              "border": { "type": "string" },
+              "focus_ring": { "type": "string" },
+              "radius_sm": { "type": "integer" },
+              "radius_md": { "type": "integer" },
+              "radius_lg": { "type": "integer" },
+              "space_unit": { "type": "integer" },
+              "font_scale": { "type": "number" }
+            }
+          },
+          "contrast_report": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "overall_level": { "type": "string" },
+              "all_aa_passed": { "type": "boolean" },
+              "pairs": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": { "type": "string" },
+                    "label": { "type": "string" },
+                    "fg": { "type": "string" },
+                    "bg": { "type": "string" },
+                    "ratio": { "type": "number" },
+                    "min_required": { "type": "number" },
+                    "aa_normal": { "type": "boolean" },
+                    "aa_large": { "type": "boolean" },
+                    "aaa_normal": { "type": "boolean" },
+                    "passes": { "type": "boolean" },
+                    "grade": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "pages": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "slug": { "type": "string" },
+                "title": { "type": "string" },
+                "meta_description": { "type": "string" },
+                "og_image": { "type": "string" },
+                "canonical_path": { "type": "string" },
+                "sort_order": { "type": "integer" },
+                "updated_at": { "type": "string" },
+                "sections": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": { "type": "string" },
+                      "kind": { "type": "string" },
+                      "eyebrow": { "type": "string" },
+                      "heading": { "type": "string" },
+                      "subheading": { "type": "string" },
+                      "body": { "type": "string" },
+                      "cta_label": { "type": "string" },
+                      "cta_href": { "type": "string" },
+                      "items": { "type": "array", "maxItems": 32 },
+                      "sort_order": { "type": "integer" },
+                      "visible": { "type": "boolean" },
+                      "updated_at": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "assets": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "path": { "type": "string" },
+                "alt": { "type": "string" },
+                "width": { "type": "integer" },
+                "height": { "type": "integer" },
+                "role": { "type": "string" },
+                "updated_at": { "type": "string" }
+              }
+            }
+          },
+          "snapshots": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "note": { "type": "string" },
+                "site_revision": { "type": "integer" },
+                "created_at": { "type": "string" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "page_save",
+      "description": "Create, update, or delete a page (slug, title, meta_description, og_image, canonical_path) with optimistic revision protection.",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["upsert", "delete"], "description": "Whether to create/update or delete the page." },
+          "site_id": { "type": "string", "maxLength": 64 },
+          "slug": { "type": "string", "maxLength": 64, "description": "Page slug (for example 'index', 'docs', 'pricing')." },
+          "create_only": { "type": "boolean", "description": "Reject upsert if the slug already exists." },
+          "new_slug": { "type": "string", "maxLength": 64, "description": "Optional renamed slug on update." },
+          "title": { "type": "string", "maxLength": 160, "description": "HTML document title (recommended 30-60 chars)." },
+          "meta_description": { "type": "string", "maxLength": 320, "description": "Meta description (recommended 80-160 chars)." },
+          "og_image": { "type": "string", "maxLength": 240, "description": "Relative asset path or HTTPS URL for OpenGraph preview." },
+          "canonical_path": { "type": "string", "maxLength": 240, "description": "Canonical path starting with '/'." },
+          "sort_order": { "type": "integer", "minimum": 0, "maximum": 999 },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "actor": { "type": "string", "maxLength": 64 }
+        },
+        "required": ["slug"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "action": { "type": "string" },
+          "site_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "current_revision": { "type": "integer" },
+          "page": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "slug": { "type": "string" },
+              "title": { "type": "string" },
+              "meta_description": { "type": "string" },
+              "og_image": { "type": "string" },
+              "canonical_path": { "type": "string" },
+              "sort_order": { "type": "integer" }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "section_manage",
+      "description": "Add, update, reorder, or delete typed semantic page sections with structured items and optimistic revision checks.",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["add", "update", "reorder", "delete"] },
+          "site_id": { "type": "string", "maxLength": 64 },
+          "page_slug": { "type": "string", "maxLength": 64 },
+          "section_id": { "type": "string", "maxLength": 64 },
+          "kind": {
+            "type": "string",
+            "enum": ["hero", "features_bento", "metrics", "pricing", "faq", "docs_split", "changelog", "cta", "footer"]
+          },
+          "eyebrow": { "type": "string", "maxLength": 120 },
+          "heading": { "type": "string", "maxLength": 240 },
+          "subheading": { "type": "string", "maxLength": 600 },
+          "body": { "type": "string", "maxLength": 4000 },
+          "cta_label": { "type": "string", "maxLength": 120 },
+          "cta_href": { "type": "string", "maxLength": 240 },
+          "items": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": { "type": "string", "maxLength": 200 },
+                "description": { "type": "string", "maxLength": 1000 },
+                "value": { "type": "string", "maxLength": 120 },
+                "badge": { "type": "string", "maxLength": 64 },
+                "href": { "type": "string", "maxLength": 240 },
+                "meta": { "type": "string", "maxLength": 120 }
+              }
+            }
+          },
+          "visible": { "type": "boolean" },
+          "position": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "order": {
+            "type": "array",
+            "maxItems": 64,
+            "items": { "type": "string", "maxLength": 64 }
+          },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "actor": { "type": "string", "maxLength": 64 }
+        },
+        "required": ["action", "page_slug"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "action": { "type": "string" },
+          "site_id": { "type": "string" },
+          "page_slug": { "type": "string" },
+          "revision": { "type": "integer" },
+          "current_revision": { "type": "integer" },
+          "section": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "type": "string" },
+              "eyebrow": { "type": "string" },
+              "heading": { "type": "string" },
+              "subheading": { "type": "string" },
+              "body": { "type": "string" },
+              "cta_label": { "type": "string" },
+              "cta_href": { "type": "string" },
+              "items": { "type": "array", "maxItems": 32 },
+              "sort_order": { "type": "integer" },
+              "visible": { "type": "boolean" },
+              "updated_at": { "type": "string" }
+            }
+          },
+          "sections": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "kind": { "type": "string" },
+                "heading": { "type": "string" },
+                "sort_order": { "type": "integer" },
+                "visible": { "type": "boolean" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "tokens_save",
+      "description": "Update semantic CSS design tokens or apply a theme preset, returning computed WCAG 2.2 AA/AAA contrast ratios.",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_id": { "type": "string", "maxLength": 64 },
+          "theme_preset": {
+            "type": "string",
+            "enum": ["blueprint-slate", "editorial-paper", "terminal-moss", "studio-sand"]
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "surface": { "type": "string", "maxLength": 16 },
+              "panel": { "type": "string", "maxLength": 16 },
+              "inset": { "type": "string", "maxLength": 16 },
+              "ink": { "type": "string", "maxLength": 16 },
+              "muted": { "type": "string", "maxLength": 16 },
+              "accent": { "type": "string", "maxLength": 16 },
+              "accent_ink": { "type": "string", "maxLength": 16 },
+              "border": { "type": "string", "maxLength": 16 },
+              "focus_ring": { "type": "string", "maxLength": 16 },
+              "radius_sm": { "type": "integer", "minimum": 0, "maximum": 24 },
+              "radius_md": { "type": "integer", "minimum": 0, "maximum": 32 },
+              "radius_lg": { "type": "integer", "minimum": 0, "maximum": 48 },
+              "space_unit": { "type": "integer", "minimum": 4, "maximum": 16 },
+              "font_scale": { "type": "number", "minimum": 1.05, "maximum": 1.6 }
+            }
+          },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "actor": { "type": "string", "maxLength": 64 }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "site_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "current_revision": { "type": "integer" },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "surface": { "type": "string" },
+              "panel": { "type": "string" },
+              "inset": { "type": "string" },
+              "ink": { "type": "string" },
+              "muted": { "type": "string" },
+              "accent": { "type": "string" },
+              "accent_ink": { "type": "string" },
+              "border": { "type": "string" },
+              "focus_ring": { "type": "string" },
+              "radius_sm": { "type": "integer" },
+              "radius_md": { "type": "integer" },
+              "radius_lg": { "type": "integer" },
+              "space_unit": { "type": "integer" },
+              "font_scale": { "type": "number" }
+            }
+          },
+          "contrast_report": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "overall_level": { "type": "string" },
+              "all_aa_passed": { "type": "boolean" },
+              "pairs": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": { "type": "string" },
+                    "label": { "type": "string" },
+                    "fg": { "type": "string" },
+                    "bg": { "type": "string" },
+                    "ratio": { "type": "number" },
+                    "min_required": { "type": "number" },
+                    "aa_normal": { "type": "boolean" },
+                    "aa_large": { "type": "boolean" },
+                    "aaa_normal": { "type": "boolean" },
+                    "passes": { "type": "boolean" },
+                    "grade": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "asset_register",
+      "description": "Register, update, remove, or list local static asset references while enforcing non-empty alt text recommendations.",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["upsert", "remove", "list"] },
+          "site_id": { "type": "string", "maxLength": 64 },
+          "asset_id": { "type": "string", "maxLength": 64 },
+          "path": { "type": "string", "maxLength": 180 },
+          "alt": { "type": "string", "maxLength": 300 },
+          "width": { "type": "integer", "minimum": 0, "maximum": 16384 },
+          "height": { "type": "integer", "minimum": 0, "maximum": 16384 },
+          "role": { "type": "string", "enum": ["hero", "og", "icon", "diagram", "gallery", "avatar", "other"] },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "actor": { "type": "string", "maxLength": 64 }
+        },
+        "required": ["action"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "action": { "type": "string" },
+          "site_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "current_revision": { "type": "integer" },
+          "asset": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "path": { "type": "string" },
+              "alt": { "type": "string" },
+              "width": { "type": "integer" },
+              "height": { "type": "integer" },
+              "role": { "type": "string" }
+            }
+          },
+          "assets": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "path": { "type": "string" },
+                "alt": { "type": "string" },
+                "width": { "type": "integer" },
+                "height": { "type": "integer" },
+                "role": { "type": "string" }
+              }
+            }
+          },
+          "recommendations": {
+            "type": "array",
+            "maxItems": 64,
+            "items": { "type": "string" }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "seo_audit",
+      "description": "Audit every page for title length (30-60 chars), meta description (80-160 chars), single H1 hierarchy, missing alt text, OpenGraph, canonical URL, and sitemap readiness.",
+      "handler": "python",
+      "permissions": ["data.read"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_id": { "type": "string", "maxLength": 64 },
+          "page_slug": { "type": "string", "maxLength": 64 }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "site_id": { "type": "string" },
+          "score": { "type": "integer" },
+          "grade": { "type": "string" },
+          "sitemap_ready": { "type": "boolean" },
+          "pages_audited": { "type": "integer" },
+          "summary": { "type": "string" },
+          "page_reports": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "slug": { "type": "string" },
+                "title_length": { "type": "integer" },
+                "meta_length": { "type": "integer" },
+                "h1_count": { "type": "integer" },
+                "section_count": { "type": "integer" },
+                "og_complete": { "type": "boolean" },
+                "canonical_ok": { "type": "boolean" },
+                "issue_count": { "type": "integer" }
+              }
+            }
+          },
+          "issues": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "severity": { "type": "string" },
+                "page_slug": { "type": "string" },
+                "code": { "type": "string" },
+                "message": { "type": "string" },
+                "suggestion": { "type": "string" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "accessibility_audit",
+      "description": "Run WCAG 2.2 automated audit computing real relative-luminance contrast ratios, heading hierarchy, landmarks, CTA clarity, alt text, and focus ring tokens.",
+      "handler": "python",
+      "permissions": ["data.read"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_id": { "type": "string", "maxLength": 64 },
+          "page_slug": { "type": "string", "maxLength": 64 }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "site_id": { "type": "string" },
+          "score": { "type": "integer" },
+          "wcag_level": { "type": "string" },
+          "landmarks_ok": { "type": "boolean" },
+          "focus_ring_ok": { "type": "boolean" },
+          "summary": { "type": "string" },
+          "contrast_pairs": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "fg": { "type": "string" },
+                "bg": { "type": "string" },
+                "ratio": { "type": "number" },
+                "min_required": { "type": "number" },
+                "aa_normal": { "type": "boolean" },
+                "aa_large": { "type": "boolean" },
+                "aaa_normal": { "type": "boolean" },
+                "passes": { "type": "boolean" },
+                "grade": { "type": "string" }
+              }
+            }
+          },
+          "issues": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "severity": { "type": "string" },
+                "wcag_criterion": { "type": "string" },
+                "page_slug": { "type": "string" },
+                "code": { "type": "string" },
+                "message": { "type": "string" },
+                "suggestion": { "type": "string" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "component_library",
+      "description": "Browse built-in and custom reusable section presets, save new presets, delete custom presets, or apply a preset onto a page.",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["list", "save", "apply", "delete"] },
+          "site_id": { "type": "string", "maxLength": 64 },
+          "page_slug": { "type": "string", "maxLength": 64 },
+          "preset_id": { "type": "string", "maxLength": 64 },
+          "name": { "type": "string", "maxLength": 80 },
+          "kind": {
+            "type": "string",
+            "enum": ["hero", "features_bento", "metrics", "pricing", "faq", "docs_split", "changelog", "cta", "footer"]
+          },
+          "category": { "type": "string", "maxLength": 48 },
+          "description": { "type": "string", "maxLength": 300 },
+          "template": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "eyebrow": { "type": "string", "maxLength": 120 },
+              "heading": { "type": "string", "maxLength": 240 },
+              "subheading": { "type": "string", "maxLength": 600 },
+              "body": { "type": "string", "maxLength": 4000 },
+              "cta_label": { "type": "string", "maxLength": 120 },
+              "cta_href": { "type": "string", "maxLength": 240 },
+              "items": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "title": { "type": "string", "maxLength": 200 },
+                    "description": { "type": "string", "maxLength": 1000 },
+                    "value": { "type": "string", "maxLength": 120 },
+                    "badge": { "type": "string", "maxLength": 64 },
+                    "href": { "type": "string", "maxLength": 240 },
+                    "meta": { "type": "string", "maxLength": 120 }
+                  }
+                }
+              }
+            }
+          },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "actor": { "type": "string", "maxLength": 64 }
+        },
+        "required": ["action"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "action": { "type": "string" },
+          "revision": { "type": "integer" },
+          "current_revision": { "type": "integer" },
+          "presets": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "kind": { "type": "string" },
+                "category": { "type": "string" },
+                "description": { "type": "string" },
+                "builtin": { "type": "boolean" }
+              }
+            }
+          },
+          "preset": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "kind": { "type": "string" },
+              "category": { "type": "string" },
+              "description": { "type": "string" },
+              "builtin": { "type": "boolean" }
+            }
+          },
+          "applied_section": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "type": "string" },
+              "eyebrow": { "type": "string" },
+              "heading": { "type": "string" },
+              "subheading": { "type": "string" },
+              "body": { "type": "string" },
+              "cta_label": { "type": "string" },
+              "cta_href": { "type": "string" },
+              "items": { "type": "array", "maxItems": 32 },
+              "sort_order": { "type": "integer" },
+              "visible": { "type": "boolean" },
+              "updated_at": { "type": "string" }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "export_static_site",
+      "description": "Compile and export a zero-dependency multi-page HTML5, styles.css, sitemap.xml, and robots.txt bundle with XSS escaping and safe non-C: path checks.",
+      "handler": "python",
+      "permissions": ["data.read", "workspace.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_id": { "type": "string", "maxLength": 64 },
+          "output_dir": { "type": "string", "maxLength": 240, "description": "Safe relative path (inside data/exports) or non-C: directory to write files." },
+          "dry_run": { "type": "boolean", "description": "Compile and inspect manifest/previews without writing to disk." },
+          "include_preview": { "type": "boolean", "description": "Include bounded file text previews in the tool output." },
+          "actor": { "type": "string", "maxLength": 64 }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "site_id": { "type": "string" },
+          "exported": { "type": "boolean" },
+          "output_dir": { "type": "string" },
+          "file_count": { "type": "integer" },
+          "total_bytes": { "type": "integer" },
+          "truncated": { "type": "boolean" },
+          "files": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": { "type": "string" },
+                "bytes": { "type": "integer" },
+                "sha256": { "type": "string" }
+              }
+            }
+          },
+          "previews": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": { "type": "string" },
+                "content": { "type": "string" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "diff_snapshot",
+      "description": "Save named immutable site snapshots, list snapshots, delete snapshots, or diff two snapshots (pages, sections, tokens, and assets).",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["save", "list", "diff", "delete"] },
+          "site_id": { "type": "string", "maxLength": 64 },
+          "name": { "type": "string", "maxLength": 64 },
+          "note": { "type": "string", "maxLength": 300 },
+          "from_snapshot": { "type": "string", "maxLength": 64 },
+          "to_snapshot": { "type": "string", "maxLength": 64 },
+          "actor": { "type": "string", "maxLength": 64 }
+        },
+        "required": ["action"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "action": { "type": "string" },
+          "site_id": { "type": "string" },
+          "snapshot": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "note": { "type": "string" },
+              "site_revision": { "type": "integer" },
+              "created_at": { "type": "string" }
+            }
+          },
+          "snapshots": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "note": { "type": "string" },
+                "site_revision": { "type": "integer" },
+                "created_at": { "type": "string" }
+              }
+            }
+          },
+          "diff": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "summary": { "type": "string" },
+              "site_fields_changed": { "type": "array", "maxItems": 4, "items": { "type": "string" } },
+              "pages_added": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+              "pages_removed": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+              "pages_changed": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "slug": { "type": "string" },
+                    "fields": { "type": "array", "maxItems": 16, "items": { "type": "string" } }
+                  }
+                }
+              },
+              "sections_added": {
+                "type": "array",
+                "maxItems": 128,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "page_slug": { "type": "string" },
+                    "section_id": { "type": "string" },
+                    "kind": { "type": "string" }
+                  }
+                }
+              },
+              "sections_removed": {
+                "type": "array",
+                "maxItems": 128,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "page_slug": { "type": "string" },
+                    "section_id": { "type": "string" },
+                    "kind": { "type": "string" }
+                  }
+                }
+              },
+              "sections_changed": {
+                "type": "array",
+                "maxItems": 128,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "page_slug": { "type": "string" },
+                    "section_id": { "type": "string" },
+                    "fields": { "type": "array", "maxItems": 16, "items": { "type": "string" } }
+                  }
+                }
+              },
+              "sections_reordered": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+              "tokens_changed": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "token": { "type": "string" },
+                    "before": { "type": "string" },
+                    "after": { "type": "string" }
+                  }
+                }
+              },
+              "assets_added": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+              "assets_removed": { "type": "array", "maxItems": 64, "items": { "type": "string" } },
+              "assets_changed": { "type": "array", "maxItems": 64, "items": { "type": "string" } }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "session_state",
+      "description": "Read or update shared Canvas UI and agent session state (active site, active page, responsive viewport, actor, and activity log).",
+      "handler": "python",
+      "permissions": ["data.read", "data.write"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "enum": ["get", "update", "clear_activity"] },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "active_site_id": { "type": "string", "maxLength": 64 },
+          "active_page_slug": { "type": "string", "maxLength": 64 },
+          "viewport_px": { "type": "integer", "enum": [375, 768, 1440] },
+          "actor": { "type": "string", "maxLength": 64 },
+          "note": { "type": "string", "maxLength": 240 }
+        },
+        "required": ["action"]
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "truncated": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "revision": { "type": "integer" },
+          "current_revision": { "type": "integer" },
+          "active_site_id": { "type": "string" },
+          "active_page_slug": { "type": "string" },
+          "viewport_px": { "type": "integer" },
+          "actor": { "type": "string" },
+          "updated_at": { "type": "string" },
+          "activity": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ts": { "type": "string" },
+                "actor": { "type": "string" },
+                "tool": { "type": "string" },
+                "summary": { "type": "string" }
+              }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    },
+    {
+      "name": "preflight",
+      "description": "Verify private SQLite WAL storage health, WCAG 2.2 contrast engine self-test, and static export safety guardrails.",
+      "handler": "python",
+      "permissions": ["data.read"],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "check_export_path": { "type": "string", "maxLength": 240, "description": "Optional export path to validate against safety guardrails." }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          },
+          "status": { "type": "string" },
+          "python_version": { "type": "string" },
+          "storage": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "db_path": { "type": "string" },
+              "wal_mode": { "type": "boolean" },
+              "writable": { "type": "boolean" },
+              "site_count": { "type": "integer" }
+            }
+          },
+          "contrast_engine": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ready": { "type": "boolean" },
+              "self_test_passed": { "type": "boolean" },
+              "sample_ratio": { "type": "number" }
+            }
+          },
+          "export_guardrails": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "c_drive_blocked": { "type": "boolean" },
+              "traversal_blocked": { "type": "boolean" },
+              "zero_cdn_enforced": { "type": "boolean" },
+              "xss_escaping_enforced": { "type": "boolean" },
+              "path_check_ok": { "type": "boolean" },
+              "path_check_reason": { "type": "string" }
+            }
+          }
+        },
+        "required": ["ok"]
+      }
+    }
+  ],
+  "source": {
+    "kind": "local"
+  }
+}
