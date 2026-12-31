@@ -150,7 +150,7 @@ def test_manifest_contract_and_size(manifest: dict[str, Any]) -> None:
     assert len(raw) < 65_536, f"Manifest too large: {len(raw)} bytes"
     assert manifest["schema_version"] == 1
     assert manifest["app_id"] == "rocko-web-studio"
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == "0.1.1"
     assert manifest["tier"] == 2
     assert manifest["isolate_from_shared"] is True
     assert manifest["uses_rocko_components"] == []
@@ -1066,7 +1066,7 @@ def test_export_prechecks_existing_files_and_filenames(data_dir):
 
 
 def test_export_manifest_integrity_and_overwrite(call, data_dir):
-    out = data_dir / "dist"
+    out = data_dir / "exports" / "dist"
     for title in ("version one", "version two"):
         call("page_save", slug="index", title=title)
         result = call("export_static_site", output_dir=str(out))
@@ -1238,3 +1238,87 @@ def test_jsonl_utf8_errors_envelope_and_read_only(data_dir):
     assert results[1]["result"]["pages"][0]["title"] == envelopes[0]["arguments"]["title"]
     assert all(not r["ok"] for r in results[2:5])
     assert results[-1]["total"] == 1
+
+
+def test_w10_apps_root_export_guard(tmp_path: Path) -> None:
+    apps_root = tmp_path / "apps"
+    own_data = apps_root / "rocko-web-studio" / "data"
+    own_ui = apps_root / "rocko-web-studio" / "ui"
+    other_ui = apps_root / "rocko-deck-studio" / "ui"
+    for d in (own_data, own_ui, other_ui):
+        d.mkdir(parents=True, exist_ok=True)
+    # Cross-app UI, own UI, and own data root outside exports must all be rejected
+    for bad in (other_ui, own_ui, own_data, own_data / "dist", apps_root):
+        res = invoke("export_static_site", {"output_dir": str(bad), "dry_run": False}, data_dir=own_data)
+        assert res["ok"] is False and res["error"]["code"] == "export.protected_path"
+    # Own data/exports subdirectory succeeds
+    ok_res = invoke("export_static_site", {"output_dir": str(own_data / "exports" / "site-v1"), "dry_run": False}, data_dir=own_data)
+    assert ok_res["ok"] is True and ok_res["exported"] is True
+    assert (own_data / "exports" / "site-v1" / "index.html").is_file()
+    # External directory outside apps root succeeds
+    ext_dir = tmp_path / "external_out"
+    ext_res = invoke("export_static_site", {"output_dir": str(ext_dir), "dry_run": False}, data_dir=own_data)
+    assert ext_res["ok"] is True and (ext_dir / "index.html").is_file()
+
+
+def test_w10_host_app_state_revision_bumped_only_on_content_writes(data_dir: Path) -> None:
+    # Seed DB first, then attach host-owned app_state table
+    assert invoke("site_list", {}, data_dir=data_dir)["ok"] is True
+    db_file = data_dir / "app.sqlite3"
+    con = sqlite3.connect(str(db_file))
+    try:
+        con.execute("CREATE TABLE app_state (id INTEGER PRIMARY KEY, state_revision INTEGER NOT NULL DEFAULT 1)")
+        con.execute("INSERT INTO app_state (id, state_revision) VALUES (1, 10)")
+        con.commit()
+    finally:
+        con.close()
+
+    def host_rev() -> int:
+        c = sqlite3.connect(str(db_file))
+        try:
+            return int(c.execute("SELECT state_revision FROM app_state WHERE id = 1").fetchone()[0])
+        finally:
+            c.close()
+
+    # Reads and session_state MUST NOT bump app_state.state_revision
+    assert invoke("site_get", {}, data_dir=data_dir)["ok"] is True
+    assert invoke("session_state", {"action": "get"}, data_dir=data_dir)["ok"] is True
+    assert invoke("session_state", {"action": "update", "viewport_px": 768}, data_dir=data_dir)["ok"] is True
+    assert invoke("session_state", {"action": "clear_activity"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 10
+
+    # Content writes MUST bump app_state.state_revision
+    assert invoke("page_save", {"action": "upsert", "slug": "about", "title": "About Page — Local Static Site"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 11
+    assert invoke("section_manage", {"action": "add", "page_slug": "about", "kind": "cta", "heading": "Ship"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 12
+    assert invoke("tokens_save", {"theme_preset": "editorial-paper"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 13
+    assert invoke("asset_register", {"action": "upsert", "path": "assets/logo.png", "alt": "Logo", "width": 64, "height": 64, "role": "icon"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 14
+    saved_preset = invoke("component_library", {"action": "save", "name": "Banner", "kind": "cta", "template": {"heading": "Hi"}}, data_dir=data_dir)
+    assert saved_preset["ok"] is True and host_rev() == 15
+    assert invoke("component_library", {"action": "delete", "preset_id": saved_preset["preset"]["id"]}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 16
+    assert invoke("diff_snapshot", {"action": "save", "name": "w10-snap"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 17
+    assert invoke("diff_snapshot", {"action": "delete", "name": "w10-snap"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 18
+    assert invoke("site_create", {"title": "Second W10 Site"}, data_dir=data_dir)["ok"] is True
+    assert host_rev() == 19
+
+
+def test_w10_ui_items_editor_unsaved_guard_and_920px_breakpoint() -> None:
+    app_js = (APP_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+    styles_css = (APP_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+    # P1-3: renderItemsEditor appends each card into wrap
+    editor_block = app_js.split("function renderItemsEditor()", 1)[1].split("function renderTokensInspector()", 1)[0]
+    assert "wrap.appendChild(card);" in editor_block
+    # P2-10: canLeave unsaved-edits guard wired for switching pages, sections, and sites
+    assert "function canLeave()" in app_js
+    assert app_js.count("if (!canLeave()) return;") >= 6
+    # W10-B #8: 920px mobile pane breakpoint replaces 860px
+    assert "@media (max-width: 920px)" in styles_css
+    assert "@media (max-width: 860px)" not in styles_css
+    # Syntax-check app.js with node if available
+    subprocess.run(["node", "--check", str(APP_ROOT / "ui" / "app.js")], check=True)

@@ -34,6 +34,7 @@ try:
         VALID_VIEWPORTS,
         append_session_activity,
         build_site_snapshot_payload,
+        bump_host_state_revision,
         bump_site_revision,
         check_site_revision,
         connect_db,
@@ -72,6 +73,7 @@ except ImportError:
         VALID_VIEWPORTS,
         append_session_activity,
         build_site_snapshot_payload,
+        bump_host_state_revision,
         bump_site_revision,
         check_site_revision,
         connect_db,
@@ -308,6 +310,7 @@ def tool_site_create(args: dict[str, Any], *, data_dir: Path, actor: str) -> dic
                     now,
                 ),
             )
+        bump_host_state_revision(conn)
         append_session_activity(
             conn,
             actor=actor,
@@ -1010,6 +1013,7 @@ def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) 
                     now,
                 ),
             )
+            bump_host_state_revision(conn)
             append_session_activity(
                 conn,
                 actor=actor,
@@ -1038,6 +1042,7 @@ def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) 
             if int(row["builtin"]) == 1:
                 raise StudioError("preset.builtin_protected", "Built-in component presets cannot be deleted.", status=403)
             conn.execute("DELETE FROM components WHERE id = ?", (preset_id,))
+            bump_host_state_revision(conn)
             return {
                 "ok": True,
                 "action": "delete",
@@ -1251,6 +1256,7 @@ def tool_diff_snapshot(args: dict[str, Any], *, data_dir: Path, actor: str) -> d
                     now,
                 ),
             )
+            bump_host_state_revision(conn)
             append_session_activity(
                 conn,
                 actor=actor,
@@ -1280,6 +1286,7 @@ def tool_diff_snapshot(args: dict[str, Any], *, data_dir: Path, actor: str) -> d
             if row is None:
                 raise StudioError("snapshot.not_found", f"Snapshot '{name}' was not found.", status=404)
             conn.execute("DELETE FROM snapshots WHERE id = ?", (row["id"],))
+            bump_host_state_revision(conn)
             return {
                 "ok": True,
                 "action": "delete",

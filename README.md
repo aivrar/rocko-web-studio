@@ -2,7 +2,7 @@
 
 ![Rocko Web Studio workbench with a site preview and inspector](docs/hero.png)
 
-**Visual static site, semantic section library, design-token, SEO & WCAG 2.2 accessibility workbench with zero-dependency multi-page static HTML5/CSS/sitemap export — built as an official MIT Tier 2 Agent Rocko App (`rocko-web-studio`, `v0.1.0`).**
+**Visual static site, semantic section library, design-token, SEO & WCAG 2.2 accessibility workbench with zero-dependency multi-page static HTML5/CSS/sitemap export — built as an official MIT Tier 2 Agent Rocko App (`rocko-web-studio`, `v0.1.1`).**
 
 ## Highlights
 

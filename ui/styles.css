@@ -1443,8 +1443,8 @@ html, body {
   }
 }
 
-/* Compact Mobile Pane (430x900) */
-@media (max-width: 860px) {
+/* Compact Mobile Pane (<= 920px, including 900x760 Canvas iframe) */
+@media (max-width: 920px) {
   .mobile-pane-bar {
     display: grid;
   }

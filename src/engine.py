@@ -1117,6 +1117,19 @@ def validate_safe_export_dir(raw_output_dir: str, *, data_dir: Path) -> Path:
         _check_directory(path)
     except OSError as exc:
         raise StudioError("export.invalid_path", "Cannot inspect the requested export directory.") from exc
+    resolved_target = path.resolve()
+    resolved_data = data_dir.resolve()
+    allowed_exports = (resolved_data / "exports").resolve()
+    for protected_root in (resolved_data.parent.parent, Path(__file__).resolve().parent.parent.parent):
+        if protected_root != protected_root.parent and (
+            resolved_target == protected_root or resolved_target.is_relative_to(protected_root)
+        ):
+            if resolved_target != allowed_exports and not resolved_target.is_relative_to(allowed_exports):
+                raise StudioError(
+                    "export.protected_path",
+                    "Exports under the apps root must stay inside this app's own data/exports directory.",
+                    status=403,
+                )
     return path
 
 

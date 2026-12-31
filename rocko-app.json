@@ -2,7 +2,7 @@
   "schema_version": 1,
   "app_id": "rocko-web-studio",
   "name": "Rocko Web Studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Visual static site, section library, design-token, SEO & WCAG 2.2 accessibility workbench with zero-dependency multi-page static HTML/CSS/sitemap export.",
   "tier": 2,
   "uses_rocko_components": [],

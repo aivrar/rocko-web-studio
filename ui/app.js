@@ -629,6 +629,12 @@ function getSelectedSection() {
 // Refresh full state from backend
 let refreshId = 0;
 let draftChanged = false;
+
+function canLeave() {
+  if (!draftChanged) return true;
+  showAlert('Unsaved edits in inspector. Save your changes first, or reload to discard them.', { conflict: true });
+  return false;
+}
 async function refreshAll({ preserveSelection = true, background = false } = {}) {
   if (background && draftChanged) {
     showAlert('Shared state changed. Save your draft or reload to discard it.', { conflict: true });
@@ -747,6 +753,8 @@ function renderLeftRail() {
     btn.appendChild(el('span', 'page-slug-text', p.slug === 'index' ? '/ (index)' : `/${p.slug}`));
     btn.appendChild(el('span', 'page-sec-count tabular', `${p.sections.length}`));
     btn.addEventListener('click', () => {
+      if (p.slug === state.activePageSlug) return;
+      if (!canLeave()) return;
       state.activePageSlug = p.slug;
       state.selectedSectionId = p.sections[0] ? p.sections[0].id : '';
       renderAll();
@@ -778,6 +786,13 @@ function renderLeftRail() {
       selBtn.appendChild(el('span', 'stack-kind', sec.kind.replace('_', ' ') + (sec.visible ? '' : ' · hidden')));
       selBtn.appendChild(el('span', 'stack-heading', sec.heading || '(Untitled section)'));
       selBtn.addEventListener('click', () => {
+        if (sec.id === state.selectedSectionId) {
+          setActiveTab('section');
+          setMobilePane('inspector');
+          document.getElementById('sec-heading').focus();
+          return;
+        }
+        if (!canLeave()) return;
         state.selectedSectionId = sec.id;
         setActiveTab('section');
         setMobilePane('inspector');
@@ -875,6 +890,8 @@ function renderArtboard() {
     chip.type = 'button';
     if (page && p.slug === page.slug) chip.setAttribute('aria-current', 'page');
     chip.addEventListener('click', () => {
+      if (p.slug === state.activePageSlug) return;
+      if (!canLeave()) return;
       state.activePageSlug = p.slug;
       state.selectedSectionId = p.sections[0] ? p.sections[0].id : '';
       renderAll();
@@ -905,6 +922,13 @@ function renderArtboard() {
       box.dataset.selected = sec.id === state.selectedSectionId ? 'true' : 'false';
       box.dataset.hidden = sec.visible ? 'false' : 'true';
       box.addEventListener('click', () => {
+        if (sec.id === state.selectedSectionId) {
+          setActiveTab('section');
+          setMobilePane('inspector');
+          document.getElementById('sec-heading').focus();
+          return;
+        }
+        if (!canLeave()) return;
         state.selectedSectionId = sec.id;
         setActiveTab('section');
         setMobilePane('inspector');
@@ -1024,9 +1048,13 @@ function renderItemsEditor() {
       field.maxLength = limit;
       field.setAttribute('aria-label', `${label} · item ${idx + 1}`);
       field.value = item[key] || '';
-      field.addEventListener('input', () => { item[key] = field.value; });
+      field.addEventListener('input', () => {
+        draftChanged = true;
+        item[key] = field.value;
+      });
       card.appendChild(field);
     }
+    wrap.appendChild(card);
   });
 }
 
@@ -1266,6 +1294,7 @@ function syncSession(patch, action = 'update') {
 }
 
 async function reorderSection(fromIdx, toIdx) {
+  if (!canLeave()) return;
   const page = getCurrentPage();
   if (!page) return;
   const ids = page.sections.map((s) => s.id);
@@ -1283,6 +1312,7 @@ async function reorderSection(fromIdx, toIdx) {
 }
 
 async function deleteSection(sectionId) {
+  if (!canLeave()) return;
   const page = getCurrentPage();
   if (!page) return;
   await callTool('section_manage', {
@@ -1297,6 +1327,7 @@ async function deleteSection(sectionId) {
 }
 
 async function applyPreset(presetId) {
+  if (!canLeave()) return;
   const page = getCurrentPage();
   if (!page) return;
   const res = await callTool('component_library', {
@@ -1379,8 +1410,13 @@ function renderExportOutput(res) {
 function wireEvents() {
   for (const form of document.querySelectorAll('#section-form, #page-meta-form, #tokens-form')) {
     form.addEventListener('input', () => { draftChanged = true; });
+    form.addEventListener('change', () => { draftChanged = true; });
   }
   document.getElementById('site-select').addEventListener('change', async (e) => {
+    if (!canLeave()) {
+      e.target.value = state.activeSiteId;
+      return;
+    }
     const siteId = e.target.value;
     if (!await syncSession({ active_site_id: siteId })) {
       e.target.value = state.activeSiteId;
@@ -1582,6 +1618,7 @@ function wireEvents() {
 
   // Delete Page
   document.getElementById('btn-delete-page').addEventListener('click', async () => {
+    if (!canLeave()) return;
     const page = getCurrentPage();
     if (!page) return;
     await callTool('page_save', {

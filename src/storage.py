@@ -911,12 +911,22 @@ def check_site_revision(site_row: sqlite3.Row, expected_revision: int | None) ->
     return current
 
 
+def bump_host_state_revision(conn: sqlite3.Connection) -> None:
+    """Bump host-owned app_state.state_revision on content writes so Canvas refreshes live."""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_state'"
+    ).fetchone()
+    if row is not None:
+        conn.execute("UPDATE app_state SET state_revision = state_revision + 1 WHERE id = 1")
+
+
 def bump_site_revision(conn: sqlite3.Connection, site_id: str) -> int:
     now = utc_now()
     conn.execute(
         "UPDATE sites SET revision = revision + 1, updated_at = ? WHERE id = ?",
         (now, site_id),
     )
+    bump_host_state_revision(conn)
     row = conn.execute("SELECT revision FROM sites WHERE id = ?", (site_id,)).fetchone()
     return int(row["revision"])
 
