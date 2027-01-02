@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import subprocess
 from threading import Barrier
@@ -23,7 +24,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from engine import (  # noqa: E402
-    compile_static_site, compute_contrast_ratio, diff_site_payloads, evaluate_tokens_contrast,
+    compile_static_site, compute_contrast_ratio, evaluate_tokens_contrast,
     normalize_hex, relative_luminance, run_accessibility_audit, run_seo_audit,
     validate_safe_export_dir, write_compiled_bundle,
 )
@@ -150,7 +151,7 @@ def test_manifest_contract_and_size(manifest: dict[str, Any]) -> None:
     assert len(raw) < 65_536, f"Manifest too large: {len(raw)} bytes"
     assert manifest["schema_version"] == 1
     assert manifest["app_id"] == "rocko-web-studio"
-    assert manifest["version"] == "0.1.1"
+    assert manifest["version"] == "0.1.2"
     assert manifest["tier"] == 2
     assert manifest["isolate_from_shared"] is True
     assert manifest["uses_rocko_components"] == []
@@ -1321,4 +1322,5 @@ def test_w10_ui_items_editor_unsaved_guard_and_920px_breakpoint() -> None:
     assert "@media (max-width: 920px)" in styles_css
     assert "@media (max-width: 860px)" not in styles_css
     # Syntax-check app.js with node if available
-    subprocess.run(["node", "--check", str(APP_ROOT / "ui" / "app.js")], check=True)
+    if shutil.which("node"):
+        subprocess.run(["node", "--check", str(APP_ROOT / "ui" / "app.js")], check=True)

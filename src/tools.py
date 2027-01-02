@@ -35,6 +35,7 @@ try:
         append_session_activity,
         build_site_snapshot_payload,
         bump_host_state_revision,
+        bump_host_state_revision_file,
         bump_site_revision,
         check_site_revision,
         connect_db,
@@ -74,6 +75,7 @@ except ImportError:
         append_session_activity,
         build_site_snapshot_payload,
         bump_host_state_revision,
+        bump_host_state_revision_file,
         bump_site_revision,
         check_site_revision,
         connect_db,
@@ -243,7 +245,9 @@ def tool_site_list(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[
 # ---------------------------------------------------------------------------
 # 2. site_create
 # ---------------------------------------------------------------------------
-def tool_site_create(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_site_create(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     title = str(args.get("title") or "").strip()
     if not title:
         raise StudioError("validation.missing_title", "title is required.")
@@ -310,7 +314,7 @@ def tool_site_create(args: dict[str, Any], *, data_dir: Path, actor: str) -> dic
                     now,
                 ),
             )
-        bump_host_state_revision(conn)
+        bump_host_state_revision(conn, host_db_path=host_db_path)
         append_session_activity(
             conn,
             actor=actor,
@@ -350,21 +354,54 @@ def tool_site_get(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[s
         }
     if "chunk_offset" not in args:
         return result
-    # Chunks preserve full editable data, including oversized single sections.
+    # Chunks preserve full editable data, including oversized single sections,
+    # while staying strictly within the 36 KiB worst-case ASCII + UTF-8 host budget.
     text = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
     offset = args["chunk_offset"]
     if offset >= len(text):
         raise StudioError("validation.invalid_offset", "Chunk offset exceeds the site data.")
-    end = offset + 8500  # At most four UTF-8 bytes per character, including JSON escapes.
-    return {"ok": True, "revision": result["revision"], "chunk": text[offset:end],
-            "next_offset": end if end < len(text) else 0,
-            "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+    content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    max_chunk_envelope = 34_800
+    max_span = min(len(text) - offset, 8500)
+
+    def _chunk_envelope(span: int) -> dict[str, Any]:
+        end_pos = offset + span
+        return {
+            "ok": True,
+            "revision": result["revision"],
+            "chunk": text[offset:end_pos],
+            "next_offset": end_pos if end_pos < len(text) else 0,
+            "content_hash": content_hash,
+        }
+
+    def _envelope_worst_bytes(env: dict[str, Any]) -> int:
+        return max(
+            len(json.dumps(env, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+            len(json.dumps(env, separators=(",", ":"), ensure_ascii=True).encode("ascii")),
+        )
+
+    candidate = _chunk_envelope(max_span)
+    if _envelope_worst_bytes(candidate) <= max_chunk_envelope:
+        return candidate
+    lo, hi = 1, max_span
+    best = _chunk_envelope(1)
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        env = _chunk_envelope(mid)
+        if _envelope_worst_bytes(env) <= max_chunk_envelope:
+            best = env
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 # ---------------------------------------------------------------------------
 # 4. page_save
 # ---------------------------------------------------------------------------
-def tool_page_save(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_page_save(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     action = str(args.get("action") or "upsert").strip()
     if action not in ("upsert", "delete"):
         raise StudioError("validation.invalid_action", "page_save action must be 'upsert' or 'delete'.")
@@ -397,7 +434,7 @@ def tool_page_save(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[
                 "sort_order": int(existing["sort_order"]),
             }
             conn.execute("DELETE FROM pages WHERE id = ?", (existing["id"],))
-            new_rev = bump_site_revision(conn, site_id)
+            new_rev = bump_site_revision(conn, site_id, host_db_path=host_db_path)
             fallback_page = conn.execute(
                 "SELECT slug FROM pages WHERE site_id = ? ORDER BY sort_order ASC, slug ASC LIMIT 1",
                 (site_id,),
@@ -493,7 +530,7 @@ def tool_page_save(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[
             )
             summary = f"Updated page '{new_slug}' on '{site_id}'."
 
-        new_rev = bump_site_revision(conn, site_id)
+        new_rev = bump_site_revision(conn, site_id, host_db_path=host_db_path)
         append_session_activity(
             conn,
             actor=actor,
@@ -563,7 +600,9 @@ def _resequence_sections(conn: Any, page_id: str) -> list[dict[str, Any]]:
     return summaries
 
 
-def tool_section_manage(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_section_manage(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     action = str(args.get("action") or "").strip()
     if action not in ("add", "update", "reorder", "delete"):
         raise StudioError("validation.invalid_action", "section_manage action must be add, update, reorder, or delete.")
@@ -699,7 +738,7 @@ def tool_section_manage(args: dict[str, Any], *, data_dir: Path, actor: str) -> 
             summary = f"Deleted section '{sec_id}' from '{page_slug}'."
 
         sections_summary = _resequence_sections(conn, page_id)
-        new_rev = bump_site_revision(conn, site_id)
+        new_rev = bump_site_revision(conn, site_id, host_db_path=host_db_path)
         append_session_activity(
             conn,
             actor=actor,
@@ -723,7 +762,9 @@ def tool_section_manage(args: dict[str, Any], *, data_dir: Path, actor: str) -> 
 # ---------------------------------------------------------------------------
 # 6. tokens_save
 # ---------------------------------------------------------------------------
-def tool_tokens_save(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_tokens_save(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     expected_rev = args.get("expected_revision")
     patch = args.get("tokens") or {}
     theme_preset = args.get("theme_preset")
@@ -745,7 +786,7 @@ def tool_tokens_save(args: dict[str, Any], *, data_dir: Path, actor: str) -> dic
             "UPDATE sites SET tokens_json = ?, theme_preset = ? WHERE id = ?",
             (json.dumps(merged, separators=(",", ":"), ensure_ascii=False), eff_preset, site_id),
         )
-        new_rev = bump_site_revision(conn, site_id)
+        new_rev = bump_site_revision(conn, site_id, host_db_path=host_db_path)
         append_session_activity(
             conn,
             actor=actor,
@@ -766,7 +807,9 @@ def tool_tokens_save(args: dict[str, Any], *, data_dir: Path, actor: str) -> dic
 # ---------------------------------------------------------------------------
 # 7. asset_register
 # ---------------------------------------------------------------------------
-def tool_asset_register(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_asset_register(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     action = str(args.get("action") or "upsert").strip()
     if action not in ("upsert", "remove", "list"):
         raise StudioError("validation.invalid_action", "asset_register action must be upsert, remove, or list.")
@@ -885,7 +928,7 @@ def tool_asset_register(args: dict[str, Any], *, data_dir: Path, actor: str) -> 
             }
             summary = f"Registered asset '{rel_path}' ({role}) on '{site_id}'."
 
-        new_rev = bump_site_revision(conn, site_id)
+        new_rev = bump_site_revision(conn, site_id, host_db_path=host_db_path)
         append_session_activity(
             conn,
             actor=actor,
@@ -944,7 +987,9 @@ def tool_accessibility_audit(args: dict[str, Any], *, data_dir: Path, actor: str
 # ---------------------------------------------------------------------------
 # 10. component_library
 # ---------------------------------------------------------------------------
-def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_component_library(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     action = str(args.get("action") or "list").strip()
     if action not in ("list", "save", "apply", "delete"):
         raise StudioError("validation.invalid_action", "component_library action must be list, save, apply, or delete.")
@@ -1013,7 +1058,7 @@ def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) 
                     now,
                 ),
             )
-            bump_host_state_revision(conn)
+            bump_host_state_revision(conn, host_db_path=host_db_path)
             append_session_activity(
                 conn,
                 actor=actor,
@@ -1042,7 +1087,7 @@ def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) 
             if int(row["builtin"]) == 1:
                 raise StudioError("preset.builtin_protected", "Built-in component presets cannot be deleted.", status=403)
             conn.execute("DELETE FROM components WHERE id = ?", (preset_id,))
-            bump_host_state_revision(conn)
+            bump_host_state_revision(conn, host_db_path=host_db_path)
             return {
                 "ok": True,
                 "action": "delete",
@@ -1100,7 +1145,7 @@ def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) 
                 now,
             ),
         )
-        new_rev = bump_site_revision(conn, site_id)
+        new_rev = bump_site_revision(conn, site_id, host_db_path=host_db_path)
         append_session_activity(
             conn,
             actor=actor,
@@ -1130,7 +1175,9 @@ def tool_component_library(args: dict[str, Any], *, data_dir: Path, actor: str) 
 # ---------------------------------------------------------------------------
 # 11. export_static_site (data.read + workspace.write)
 # ---------------------------------------------------------------------------
-def tool_export_static_site(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_export_static_site(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     dry_run = bool(args.get("dry_run", False))
     include_preview = bool(args.get("include_preview", True))
     raw_output_dir = args.get("output_dir")
@@ -1151,6 +1198,7 @@ def tool_export_static_site(args: dict[str, Any], *, data_dir: Path, actor: str)
         if not dry_run:
             file_manifest = write_compiled_bundle(compiled, safe_dest)
             exported = True
+            bump_host_state_revision_file(host_db_path or db_path_for(data_dir))
         else:
             file_manifest = describe_compiled_bundle(compiled)
     else:
@@ -1202,7 +1250,9 @@ def _load_snapshot_by_ref(conn: Any, site_id: str, ref: str) -> tuple[str, dict[
     return str(row["name"]), json.loads(row["payload_json"])
 
 
-def tool_diff_snapshot(args: dict[str, Any], *, data_dir: Path, actor: str) -> dict[str, Any]:
+def tool_diff_snapshot(
+    args: dict[str, Any], *, data_dir: Path, actor: str, host_db_path: Path | None = None
+) -> dict[str, Any]:
     action = str(args.get("action") or "list").strip()
     if action not in ("save", "list", "diff", "delete"):
         raise StudioError("validation.invalid_action", "diff_snapshot action must be save, list, diff, or delete.")
@@ -1256,7 +1306,7 @@ def tool_diff_snapshot(args: dict[str, Any], *, data_dir: Path, actor: str) -> d
                     now,
                 ),
             )
-            bump_host_state_revision(conn)
+            bump_host_state_revision(conn, host_db_path=host_db_path)
             append_session_activity(
                 conn,
                 actor=actor,
@@ -1286,7 +1336,7 @@ def tool_diff_snapshot(args: dict[str, Any], *, data_dir: Path, actor: str) -> d
             if row is None:
                 raise StudioError("snapshot.not_found", f"Snapshot '{name}' was not found.", status=404)
             conn.execute("DELETE FROM snapshots WHERE id = ?", (row["id"],))
-            bump_host_state_revision(conn)
+            bump_host_state_revision(conn, host_db_path=host_db_path)
             return {
                 "ok": True,
                 "action": "delete",
@@ -1478,11 +1528,26 @@ TOOL_HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
 }
 
 
+_HOST_DB_AWARE_TOOLS = frozenset(
+    {
+        "site_create",
+        "page_save",
+        "section_manage",
+        "tokens_save",
+        "asset_register",
+        "component_library",
+        "export_static_site",
+        "diff_snapshot",
+    }
+)
+
+
 def dispatch_tool(
     tool_name: str,
     arguments: dict[str, Any] | None = None,
     *,
     data_dir: str | Path | None = None,
+    host_db_path: str | Path | None = None,
     default_actor: str | None = None,
     read_only: bool = False,
 ) -> dict[str, Any]:
@@ -1522,7 +1587,11 @@ def dispatch_tool(
                 raise StudioError("validation.invalid_arguments", f"{key} cannot be blank.")
         actor = _clean_actor(args, default_actor)
         actor.encode("utf-8")
-        result = handler(args, data_dir=resolve_data_dir(data_dir), actor=actor)
+        eff_host_db = Path(str(host_db_path)) if host_db_path is not None and str(host_db_path).strip() else None
+        if name in _HOST_DB_AWARE_TOOLS:
+            result = handler(args, data_dir=resolve_data_dir(data_dir), actor=actor, host_db_path=eff_host_db)
+        else:
+            result = handler(args, data_dir=resolve_data_dir(data_dir), actor=actor)
         if _limit_arrays(result, schema["output_schema"]):
             result["truncated"] = True
         return result

@@ -2,7 +2,7 @@
 
 ![Rocko Web Studio workbench with a site preview and inspector](docs/hero.png)
 
-**Visual static site, semantic section library, design-token, SEO & WCAG 2.2 accessibility workbench with zero-dependency multi-page static HTML5/CSS/sitemap export — built as an official MIT Tier 2 Agent Rocko App (`rocko-web-studio`, `v0.1.1`).**
+**Visual static site, semantic section library, design-token, SEO & WCAG 2.2 accessibility workbench with zero-dependency multi-page static HTML5/CSS/sitemap export — built as an official MIT Tier 2 Agent Rocko App (`rocko-web-studio`, `v0.1.2`).**
 
 ## Highlights
 
@@ -11,7 +11,8 @@
 - **Real WCAG 2.2 Contrast Engine:** Linearized sRGB relative-luminance contrast calculation for text on surface, panel and inset backgrounds, button colors and focus rings (`AA` / `AAA` / `FAIL` live badges).
 - **Automated SEO & Accessibility Audits:** Checks page titles (`30–60` chars), meta descriptions (`80–160` chars), single-`<h1>` hierarchy, landmark coverage, vague CTA text, missing `alt` attributes, OpenGraph completeness, canonical URLs, and `sitemap.xml` readiness.
 - **Human + Agent Co-Drive Safety:** Supply `expected_revision` on site edits and session updates to detect concurrent changes. A stale write returns `apps.revision_conflict` with the latest revision.
-- **Zero-Dependency Static Bundle Export:** Compiles XSS-escaped HTML5 pages, semantic token `styles.css`, `sitemap.xml`, and `robots.txt` with zero CDN calls and strict non-`C:` / anti-traversal export guardrails.
+- **Zero-Dependency Static Bundle Export:** Compiles XSS-escaped HTML5 pages, semantic token `styles.css`, `sitemap.xml`, and `robots.txt` with zero CDN calls, guarded Linux page-cache eviction (`POSIX_FADV_DONTNEED`) on large writes, stale temp cleanup, and strict non-`C:` / anti-traversal / anti-symlink export guardrails.
+- **Live Canvas Auto-Sync:** Content and export writes atomically advance `app_state.state_revision` in `data/app.sqlite3`, while the Canvas UI coalesces read-only refreshes without interrupting active form focus or unsaved edits.
 - **Starter Seed Included:** Initializes automatically with the **Agent Rocko Product Launch Site** (Home + Docs pages, 5 rich sections, semantic tokens, registered OG assets, built-in component presets, and baseline snapshot `v1-initial-launch`).
 
 ## 14 Typed Tools
@@ -56,11 +57,14 @@ rocko-web-studio/
 │   ├── styles.css        # Drafting slate design system & responsive layouts
 │   ├── bridge.js         # rocko-app-bridge v1 postMessage client
 │   └── app.js            # Zero-innerHTML workbench controller + standalone fallback
+├── CHANGELOG.md          # Release history
 ├── docs/
 │   ├── hero.png          # Workbench preview
 │   └── SKILL.md          # Operational co-drive skill & Tool Side-Effect Matrix
 └── tests/
-    └── test_app.py       # Full contract, tool, security, concurrency & UI test suite
+    ├── test_app.py       # Contract, tool, security, concurrency & UI test suite
+    ├── test_hardening.py # Host sync, stdout budget, page-cache & path guardrail tests
+    └── ui.test.mjs       # Node manifest, strict CSP & live-sync contract tests
 ```
 
 ## Installing in Agent Rocko
@@ -69,11 +73,15 @@ Install directly as a local or GitHub Rocko App from Agent Rocko's Apps panel (`
 
 ## Local Development & Verification
 
-Run the test suite:
+Run linting, Python tests, and Node UI contract tests:
 
 ```bash
+ruff check --select E4,E7,E9,F src tests
 python -m pytest -q
+node --test tests/ui.test.mjs
 ```
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 Inspect tools via CLI:
 

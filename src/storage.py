@@ -240,6 +240,16 @@ BUILTIN_PRESETS: tuple[dict[str, Any], ...] = (
 )
 
 
+ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sanitize_text_for_log(text: Any) -> str:
+    """Strip ANSI escape sequences and non-printable control characters from log/error text."""
+    cleaned = ANSI_ESCAPE_RE.sub("", str(text or ""))
+    return CONTROL_CHAR_RE.sub("", cleaned)
+
+
 class StudioError(Exception):
     """Typed application error serialized into closed tool output envelopes."""
 
@@ -251,9 +261,10 @@ class StudioError(Exception):
         status: int = 400,
         details: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(message)
-        self.code = str(code)
-        self.message = str(message)
+        clean_message = sanitize_text_for_log(message)
+        super().__init__(clean_message)
+        self.code = sanitize_text_for_log(code)
+        self.message = clean_message
         self.status = int(status)
         self.details = dict(details) if details else {}
 
@@ -262,7 +273,7 @@ class StudioError(Exception):
             "ok": False,
             "error": {
                 "code": self.code,
-                "message": self.message,
+                "message": sanitize_text_for_log(self.message),
             },
         }
         if "current_revision" in self.details and isinstance(self.details["current_revision"], int):
@@ -911,22 +922,137 @@ def check_site_revision(site_row: sqlite3.Row, expected_revision: int | None) ->
     return current
 
 
-def bump_host_state_revision(conn: sqlite3.Connection) -> None:
-    """Bump host-owned app_state.state_revision on content writes so Canvas refreshes live."""
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_state'"
-    ).fetchone()
-    if row is not None:
-        conn.execute("UPDATE app_state SET state_revision = state_revision + 1 WHERE id = 1")
+_HOST_APP_STATE_DDL = """
+CREATE TABLE IF NOT EXISTS app_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state_json TEXT NOT NULL,
+    state_revision INTEGER NOT NULL DEFAULT 1,
+    updated_at_ns INTEGER NOT NULL,
+    last_actor_kind TEXT NOT NULL DEFAULT 'system',
+    last_actor_id TEXT NOT NULL DEFAULT 'host',
+    last_actor_label TEXT NOT NULL DEFAULT 'Host',
+    last_tool TEXT NOT NULL DEFAULT ''
+)
+"""
 
 
-def bump_site_revision(conn: sqlite3.Connection, site_id: str) -> int:
+def _bump_app_state_on_conn(conn: sqlite3.Connection) -> None:
+    """Create host-compatible 8-column app_state if absent and bump only state_revision + updated_at_ns."""
+    use_savepoint = bool(conn.in_transaction)
+    if use_savepoint:
+        conn.execute("SAVEPOINT rws_host_state_bump")
+    try:
+        conn.execute(_HOST_APP_STATE_DDL)
+        cols = {
+            str(r[1])
+            for r in conn.execute("PRAGMA table_info(app_state)").fetchall()
+        }
+        now_ns = time.time_ns()
+        existing = conn.execute("SELECT 1 FROM app_state WHERE id = 1").fetchone()
+        if existing is not None:
+            if "updated_at_ns" in cols:
+                conn.execute(
+                    "UPDATE app_state SET state_revision = state_revision + 1, updated_at_ns = ? WHERE id = 1",
+                    (now_ns,),
+                )
+            else:
+                conn.execute("UPDATE app_state SET state_revision = state_revision + 1 WHERE id = 1")
+        else:
+            if "state_json" in cols and "updated_at_ns" in cols:
+                conn.execute(
+                    """
+                    INSERT INTO app_state (
+                        id, state_json, state_revision, updated_at_ns,
+                        last_actor_kind, last_actor_id, last_actor_label, last_tool
+                    ) VALUES (1, '{}', 2, ?, 'system', 'host', 'Host', '')
+                    """,
+                    (now_ns,),
+                )
+            else:
+                conn.execute("INSERT INTO app_state (id, state_revision) VALUES (1, 2)")
+        if use_savepoint:
+            conn.execute("RELEASE SAVEPOINT rws_host_state_bump")
+    except (sqlite3.Error, OSError):
+        if use_savepoint:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT rws_host_state_bump")
+                conn.execute("RELEASE SAVEPOINT rws_host_state_bump")
+            except sqlite3.Error:
+                pass
+
+
+def bump_host_state_revision_file(db_path: str | Path) -> None:
+    """Best-effort bump of host app_state.state_revision in a standalone SQLite file."""
+    con: sqlite3.Connection | None = None
+    try:
+        target = Path(db_path).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(target), timeout=5.0, isolation_level=None)
+        con.execute("PRAGMA busy_timeout = 5000;")
+        mode_row = con.execute("PRAGMA journal_mode;").fetchone()
+        if not mode_row or str(mode_row[0]).lower() != "wal":
+            con.execute("PRAGMA journal_mode = WAL;")
+        con.execute("BEGIN IMMEDIATE")
+        _bump_app_state_on_conn(con)
+        if con.in_transaction:
+            con.execute("COMMIT")
+    except (sqlite3.Error, OSError):
+        if con is not None:
+            try:
+                if con.in_transaction:
+                    con.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+
+def _conn_main_db_path(conn: sqlite3.Connection) -> Path | None:
+    try:
+        for row in conn.execute("PRAGMA database_list").fetchall():
+            if str(row[1]) == "main" and row[2]:
+                return Path(str(row[2])).resolve()
+    except (sqlite3.Error, OSError):
+        return None
+    return None
+
+
+def bump_host_state_revision(
+    conn: sqlite3.Connection,
+    *,
+    host_db_path: str | Path | None = None,
+) -> None:
+    """Best-effort bump of host-owned app_state.state_revision on content/export writes."""
+    try:
+        _bump_app_state_on_conn(conn)
+    except (sqlite3.Error, OSError):
+        pass
+    if host_db_path is not None and str(host_db_path).strip():
+        try:
+            target = Path(str(host_db_path)).expanduser().resolve()
+            conn_path = _conn_main_db_path(conn)
+            if conn_path is None or target != conn_path:
+                bump_host_state_revision_file(target)
+        except (sqlite3.Error, OSError):
+            pass
+
+
+def bump_site_revision(
+    conn: sqlite3.Connection,
+    site_id: str,
+    *,
+    host_db_path: str | Path | None = None,
+) -> int:
     now = utc_now()
     conn.execute(
         "UPDATE sites SET revision = revision + 1, updated_at = ? WHERE id = ?",
         (now, site_id),
     )
-    bump_host_state_revision(conn)
+    bump_host_state_revision(conn, host_db_path=host_db_path)
     row = conn.execute("SELECT revision FROM sites WHERE id = ?", (site_id,)).fetchone()
     return int(row["revision"])
 

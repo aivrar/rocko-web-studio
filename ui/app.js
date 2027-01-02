@@ -626,70 +626,171 @@ function getSelectedSection() {
   return page.sections.find((s) => s.id === state.selectedSectionId) || page.sections[0] || null;
 }
 
-// Refresh full state from backend
+// Refresh full state from backend with coalesced read-only live sync
 let refreshId = 0;
 let draftChanged = false;
+let syncInFlight = false;
+let syncPromise = null;
+let pendingSync = false;
+let pointerActive = false;
+let lastHostStateRevision = null;
+
+function isEditableControlFocused() {
+  if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return false;
+  if (active.readOnly || active.disabled) return false;
+  if (active.isContentEditable) return true;
+  const tag = String(active.tagName || '').toUpperCase();
+  const isTextInput =
+    tag === 'TEXTAREA' ||
+    (tag === 'INPUT' && !/^(checkbox|radio|button|submit|reset|range|color|file)$/i.test(active.type || ''));
+  if (!isTextInput) return false;
+  return Boolean(active.closest('form, .inspector-body, dialog'));
+}
+
+function shouldDeferBackgroundSync() {
+  return (
+    pointerActive ||
+    Boolean(document.querySelector('dialog[open]')) ||
+    draftChanged ||
+    isEditableControlFocused()
+  );
+}
+
+function flushPendingSync() {
+  if (!pendingSync || state.mode !== 'live' || syncInFlight) return;
+  if (shouldDeferBackgroundSync()) return;
+  pendingSync = false;
+  refreshAll({ background: true }).catch(() => {});
+}
+
+function requestLiveSync(msg) {
+  if (state.mode !== 'live') return;
+  const incomingRev = msg?.state_revision ?? msg?.payload?.state_revision;
+  if (typeof incomingRev === 'number' && Number.isFinite(incomingRev)) {
+    if (lastHostStateRevision !== null && incomingRev <= lastHostStateRevision && !pendingSync) {
+      return;
+    }
+    lastHostStateRevision = incomingRev;
+  }
+  if (syncInFlight || shouldDeferBackgroundSync()) {
+    pendingSync = true;
+    if (draftChanged) {
+      showAlert('Shared state changed. Save your draft or reload to discard it.', { conflict: true });
+    }
+    return;
+  }
+  refreshAll({ background: true }).catch(() => {});
+}
 
 function canLeave() {
   if (!draftChanged) return true;
   showAlert('Unsaved edits in inspector. Save your changes first, or reload to discard them.', { conflict: true });
   return false;
 }
+
 async function refreshAll({ preserveSelection = true, background = false } = {}) {
-  if (background && draftChanged) {
-    showAlert('Shared state changed. Save your draft or reload to discard it.', { conflict: true });
+  if (background && shouldDeferBackgroundSync()) {
+    pendingSync = true;
+    if (draftChanged) {
+      showAlert('Shared state changed. Save your draft or reload to discard it.', { conflict: true });
+    }
     return;
   }
-  const id = ++refreshId;
-  const [listRes, sessionRes, presetRes, preflightRes] = await Promise.all([
-    callTool('site_list'),
-    callTool('session_state', { action: 'get' }),
-    callTool('component_library', { action: 'list' }),
-    callTool('preflight'),
-  ]);
-
-  if (id !== refreshId) return;
-  const sites = listRes.sites || [];
-  const siteId = state.activeSiteId || sessionRes.active_site_id || sites[0]?.id;
-  if (siteId) {
-    const [detail, seo, a11y] = await Promise.all([
-      loadSite(siteId),
-      callTool('seo_audit', { site_id: siteId }),
-      callTool('accessibility_audit', { site_id: siteId }),
-    ]);
-    if (id !== refreshId || (background && draftChanged)) return;
-    if (!sites.some((s) => s.id === siteId)) sites.unshift(detail.site);
-    state.activeSiteId = siteId;
-    state.siteDetail = detail;
-    state.seoAudit = seo;
-    state.a11yAudit = a11y;
-
-    const pages = detail.pages || [];
-    if (!preserveSelection || !pages.some((p) => p.slug === state.activePageSlug)) {
-      const targetSlug = sessionRes.active_page_slug;
-      state.activePageSlug = pages.some((p) => p.slug === targetSlug)
-        ? targetSlug
-        : (pages[0] ? pages[0].slug : 'index');
+  if (syncInFlight) {
+    if (background) {
+      pendingSync = true;
+      return;
     }
-    const page = getCurrentPage();
-    const secs = page ? page.sections : [];
-    if (!preserveSelection || !secs.some((s) => s.id === state.selectedSectionId)) {
-      state.selectedSectionId = secs[0] ? secs[0].id : '';
+    if (syncPromise) {
+      try {
+        await syncPromise;
+      } catch {
+        // Proceed with foreground refresh after prior sync settles.
+      }
     }
-  } else {
-    state.siteDetail = null;
-    state.seoAudit = null;
-    state.a11yAudit = null;
   }
 
-  state.sites = sites;
-  state.session = sessionRes;
-  state.presets = presetRes.presets || [];
-  state.preflight = preflightRes;
-  if ([375, 768, 1440].includes(sessionRes.viewport_px)) state.viewportPx = sessionRes.viewport_px;
-  draftChanged = false;
-  renderAll();
-  if (listRes.truncated || presetRes.truncated) showAlert('Only part of the site or preset list fits this response.');
+  syncInFlight = true;
+  const id = ++refreshId;
+  const run = (async () => {
+    const [listRes, sessionRes, presetRes, preflightRes] = await Promise.all([
+      callTool('site_list'),
+      callTool('session_state', { action: 'get' }),
+      callTool('component_library', { action: 'list' }),
+      callTool('preflight'),
+    ]);
+
+    if (id !== refreshId) return;
+    const sites = listRes.sites || [];
+    const siteId = state.activeSiteId || sessionRes.active_site_id || sites[0]?.id;
+    if (siteId) {
+      const [detail, seo, a11y] = await Promise.all([
+        loadSite(siteId),
+        callTool('seo_audit', { site_id: siteId }),
+        callTool('accessibility_audit', { site_id: siteId }),
+      ]);
+      if (id !== refreshId) return;
+      if (background && shouldDeferBackgroundSync()) {
+        pendingSync = true;
+        if (draftChanged) {
+          showAlert('Shared state changed. Save your draft or reload to discard it.', { conflict: true });
+        }
+        return;
+      }
+      if (!sites.some((s) => s.id === siteId)) sites.unshift(detail.site);
+      state.activeSiteId = siteId;
+      state.siteDetail = detail;
+      state.seoAudit = seo;
+      state.a11yAudit = a11y;
+
+      const pages = detail.pages || [];
+      if (!preserveSelection || !pages.some((p) => p.slug === state.activePageSlug)) {
+        const targetSlug = sessionRes.active_page_slug;
+        state.activePageSlug = pages.some((p) => p.slug === targetSlug)
+          ? targetSlug
+          : (pages[0] ? pages[0].slug : 'index');
+      }
+      const page = getCurrentPage();
+      const secs = page ? page.sections : [];
+      if (!preserveSelection || !secs.some((s) => s.id === state.selectedSectionId)) {
+        state.selectedSectionId = secs[0] ? secs[0].id : '';
+      }
+    } else {
+      if (background && shouldDeferBackgroundSync()) {
+        pendingSync = true;
+        return;
+      }
+      state.siteDetail = null;
+      state.seoAudit = null;
+      state.a11yAudit = null;
+    }
+
+    state.sites = sites;
+    state.session = sessionRes;
+    state.presets = presetRes.presets || [];
+    state.preflight = preflightRes;
+    if ([375, 768, 1440].includes(sessionRes.viewport_px)) state.viewportPx = sessionRes.viewport_px;
+    if (!background) {
+      draftChanged = false;
+    }
+    renderAll();
+    if (listRes.truncated || presetRes.truncated) showAlert('Only part of the site or preset list fits this response.');
+  })();
+
+  syncPromise = run;
+  try {
+    await run;
+  } finally {
+    if (syncPromise === run) {
+      syncPromise = null;
+    }
+    syncInFlight = false;
+    if (pendingSync) {
+      queueMicrotask(flushPendingSync);
+    }
+  }
 }
 
 // Rendering Pipeline (100% pure DOM nodes)
@@ -755,6 +856,7 @@ function renderLeftRail() {
     btn.addEventListener('click', () => {
       if (p.slug === state.activePageSlug) return;
       if (!canLeave()) return;
+      draftChanged = false;
       state.activePageSlug = p.slug;
       state.selectedSectionId = p.sections[0] ? p.sections[0].id : '';
       renderAll();
@@ -793,6 +895,7 @@ function renderLeftRail() {
           return;
         }
         if (!canLeave()) return;
+        draftChanged = false;
         state.selectedSectionId = sec.id;
         setActiveTab('section');
         setMobilePane('inspector');
@@ -892,6 +995,7 @@ function renderArtboard() {
     chip.addEventListener('click', () => {
       if (p.slug === state.activePageSlug) return;
       if (!canLeave()) return;
+      draftChanged = false;
       state.activePageSlug = p.slug;
       state.selectedSectionId = p.sections[0] ? p.sections[0].id : '';
       renderAll();
@@ -929,6 +1033,7 @@ function renderArtboard() {
           return;
         }
         if (!canLeave()) return;
+        draftChanged = false;
         state.selectedSectionId = sec.id;
         setActiveTab('section');
         setMobilePane('inspector');
@@ -1408,6 +1513,26 @@ function renderExportOutput(res) {
 
 // Event Listeners
 function wireEvents() {
+  window.addEventListener('pointerdown', () => { pointerActive = true; });
+  window.addEventListener('pointerup', () => {
+    pointerActive = false;
+    queueMicrotask(flushPendingSync);
+  });
+  window.addEventListener('pointercancel', () => {
+    pointerActive = false;
+    queueMicrotask(flushPendingSync);
+  });
+  document.addEventListener('focusout', () => {
+    queueMicrotask(flushPendingSync);
+  });
+  window.addEventListener('blur', () => {
+    pointerActive = false;
+    queueMicrotask(flushPendingSync);
+  });
+  document.querySelectorAll('dialog').forEach((dlg) => {
+    dlg.addEventListener('close', () => queueMicrotask(flushPendingSync));
+  });
+
   for (const form of document.querySelectorAll('#section-form, #page-meta-form, #tokens-form')) {
     form.addEventListener('input', () => { draftChanged = true; });
     form.addEventListener('change', () => { draftChanged = true; });
@@ -1422,6 +1547,7 @@ function wireEvents() {
       e.target.value = state.activeSiteId;
       return;
     }
+    draftChanged = false;
     state.activeSiteId = siteId;
     await refreshAll({ preserveSelection: false });
   });
@@ -1468,6 +1594,8 @@ function wireEvents() {
   document.getElementById('btn-refresh').addEventListener('click', () => refreshAll());
   document.getElementById('btn-alert-dismiss').addEventListener('click', hideAlert);
   document.getElementById('btn-alert-reload').addEventListener('click', async () => {
+    draftChanged = false;
+    pendingSync = false;
     hideAlert();
     await refreshAll();
   });
@@ -1812,10 +1940,8 @@ function bootstrap() {
       setConnectionMode('live');
       refreshAll({ preserveSelection: false }).catch(() => {});
     },
-    onState: () => {
-      if (state.mode === 'live') {
-        refreshAll({ background: true }).catch(() => {});
-      }
+    onState: (msg) => {
+      requestLiveSync(msg);
     },
   });
 

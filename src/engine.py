@@ -9,15 +9,18 @@ import os
 from pathlib import Path
 import re
 import stat
+import time
 import uuid
 from typing import Any
 import urllib.parse
 
 try:
-    from .storage import StudioError, THEME_PRESETS, VALID_SECTION_KINDS
+    from .storage import StudioError, THEME_PRESETS
 except ImportError:
-    from storage import StudioError, THEME_PRESETS, VALID_SECTION_KINDS
+    from storage import StudioError, THEME_PRESETS
 
+PAGE_CACHE_EVICT_MIN_BYTES = 4 * 1024 * 1024
+STALE_TEMP_MAX_AGE_SECONDS = 24 * 3600
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 GENERIC_ALT_WORDS = frozenset({"image", "img", "photo", "picture", "graphic", "banner", "screenshot", "untitled"})
 VAGUE_LINK_TEXT = frozenset({"click here", "here", "more", "read more", "learn more", "link", "go", "submit"})
@@ -1133,6 +1136,75 @@ def validate_safe_export_dir(raw_output_dir: str, *, data_dir: Path) -> Path:
     return path
 
 
+def evict_page_cache(
+    fd_or_path: int | str | os.PathLike[str],
+    min_bytes: int = PAGE_CACHE_EVICT_MIN_BYTES,
+) -> bool:
+    """Best-effort Linux/POSIX page-cache eviction (POSIX_FADV_DONTNEED) for large files."""
+    fadvise = getattr(os, "posix_fadvise", None)
+    dontneed = getattr(os, "POSIX_FADV_DONTNEED", None)
+    if fadvise is None or dontneed is None:
+        return False
+    if isinstance(fd_or_path, int) and not isinstance(fd_or_path, bool):
+        try:
+            st = os.fstat(fd_or_path)
+            if st.st_size < min_bytes:
+                return False
+            fadvise(fd_or_path, 0, 0, dontneed)
+            return True
+        except OSError:
+            return False
+    path = Path(os.fspath(fd_or_path))
+    fd: int | None = None
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size < min_bytes:
+            return False
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(path), flags)
+        fadvise(fd, 0, 0, dontneed)
+        return True
+    except OSError:
+        return False
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def prune_stale_export_temps(
+    dest_dir: Path,
+    *,
+    max_age_seconds: float = STALE_TEMP_MAX_AGE_SECONDS,
+) -> int:
+    """Remove stale (>24h) .rocko-*.tmp regular non-symlink staging files using single-stat scandir."""
+    removed = 0
+    cutoff = time.time() - max_age_seconds
+    try:
+        with os.scandir(dest_dir) as entries:
+            for entry in entries:
+                name = entry.name
+                if not (name.startswith(".rocko-") and name.endswith(".tmp")):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                    continue
+                if st.st_mtime < cutoff:
+                    try:
+                        os.unlink(entry.path)
+                        removed += 1
+                    except OSError:
+                        pass
+    except OSError:
+        return removed
+    return removed
+
+
 def write_compiled_bundle(files: dict[str, str], dest_dir: Path) -> list[dict[str, Any]]:
     try:
         _check_directory(dest_dir)
@@ -1143,7 +1215,11 @@ def write_compiled_bundle(files: dict[str, str], dest_dir: Path) -> list[dict[st
             _check_path_parts(name)
             _check_entry(dest_dir / name, directory=False)
         dest_dir.mkdir(parents=True, exist_ok=True)
-        for name, content in files.items():
+        prune_stale_export_temps(dest_dir)
+        encoded_files = {name: content.encode("utf-8") for name, content in files.items()}
+        total_bundle_bytes = sum(len(raw) for raw in encoded_files.values())
+        evict_threshold = 0 if total_bundle_bytes >= PAGE_CACHE_EVICT_MIN_BYTES else PAGE_CACHE_EVICT_MIN_BYTES
+        for name, raw_bytes in encoded_files.items():
             _check_directory(dest_dir)
             target = dest_dir / name
             # Replace each entry atomically without following an existing file link.
@@ -1151,7 +1227,14 @@ def write_compiled_bundle(files: dict[str, str], dest_dir: Path) -> list[dict[st
             tmp = temp_path.open("xb")
             try:
                 with tmp:
-                    tmp.write(content.encode("utf-8"))
+                    tmp.write(raw_bytes)
+                    tmp.flush()
+                    if len(raw_bytes) >= evict_threshold:
+                        try:
+                            os.fsync(tmp.fileno())
+                        except OSError:
+                            pass
+                    evict_page_cache(tmp.fileno(), min_bytes=evict_threshold)
                 _check_directory(dest_dir)
                 _check_entry(target, directory=False)
                 os.replace(temp_path, target)

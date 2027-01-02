@@ -17,10 +17,10 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 try:
-    from .storage import StudioError
+    from .storage import StudioError, sanitize_text_for_log
     from .tools import TOOL_HANDLERS, dispatch_tool
 except ImportError:
-    from storage import StudioError
+    from storage import StudioError, sanitize_text_for_log
     from tools import TOOL_HANDLERS, dispatch_tool
 
 MAX_HOST_RESULT_BYTES = 36_000
@@ -28,32 +28,45 @@ MAX_STDIN_BYTES = 4 * 1024 * 1024
 
 
 def _json_byte_len(payload: Any) -> int:
-    return len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    """Return worst-case serialized byte length across UTF-8 and ASCII JSON encoders."""
+    utf8_len = len(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    ascii_len = len(json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+    return max(utf8_len, ascii_len)
 
 
 def _fit_host_budget(result: dict[str, Any], max_bytes: int = MAX_HOST_RESULT_BYTES) -> dict[str, Any]:
     """Drop whole list entries, never shorten editable strings or hide truncation."""
+    if not result.get("ok") and isinstance(result.get("error"), dict):
+        cleaned = sanitize_text_for_log(result["error"].get("message", ""))
+        if cleaned != result["error"].get("message", ""):
+            result = copy.deepcopy(result)
+            result["error"]["message"] = cleaned
     if _json_byte_len(result) <= max_bytes:
         return result
     out = copy.deepcopy(result)
     if not out.get("ok"):
-        out["error"]["message"] = out["error"]["message"][:512]
+        msg = sanitize_text_for_log(out["error"].get("message", ""))[:512]
+        out["error"]["message"] = msg
+        while msg and _json_byte_len(out) > max_bytes:
+            msg = msg[: max(0, len(msg) // 2)]
+            out["error"]["message"] = msg
         return out
 
     out["truncated"] = True
     if "previews" in out:
         out["previews"] = []
+    if _json_byte_len(out) <= max_bytes:
+        return out
     # Only trim lists of records or items. Preserve revision, counts and diff summary.
     lists = [v for v in out.values() if isinstance(v, list)]
     lists.extend(v for v in out.get("diff", {}).values() if isinstance(v, list))
     for key in ("section", "applied_section"):
-        if key in out:
+        if key in out and isinstance(out[key], dict) and isinstance(out[key].get("items"), list):
             lists.append(out[key]["items"])
-    size = _json_byte_len(out)
     for records in sorted(lists, key=_json_byte_len, reverse=True):
-        while records and size > max_bytes:
-            size -= _json_byte_len(records.pop()) + bool(records)
-        if size <= max_bytes:
+        while records and _json_byte_len(out) > max_bytes:
+            records.pop()
+        if _json_byte_len(out) <= max_bytes:
             return out
     return StudioError("response.too_large", "Response exceeds the sync budget.").to_response()
 
@@ -63,6 +76,7 @@ def handle_tool(
     arguments: dict[str, Any] | None = None,
     *,
     data_dir: str | Path | None = None,
+    host_db_path: str | Path | None = None,
     default_actor: str | None = None,
     read_only: bool = False,
 ) -> dict[str, Any]:
@@ -71,6 +85,7 @@ def handle_tool(
         tool_name,
         arguments,
         data_dir=data_dir,
+        host_db_path=host_db_path,
         default_actor=default_actor,
         read_only=read_only,
     )
@@ -86,18 +101,20 @@ def invoke(
 ) -> dict[str, Any]:
     """Agent Rocko Tier 2 entrypoint: invoke(tool, arguments, context)."""
     eff_data_dir = data_dir
+    eff_host_db_path: Path | None = None
     eff_actor = default_actor
     read_only = False
 
     if isinstance(context, Mapping):
+        ctx_db = context.get("db_path")
+        if isinstance(ctx_db, (str, Path)) and str(ctx_db).strip():
+            eff_host_db_path = Path(str(ctx_db))
         if eff_data_dir is None:
             ctx_dir = context.get("data_dir")
             if isinstance(ctx_dir, (str, Path)) and str(ctx_dir).strip():
                 eff_data_dir = Path(str(ctx_dir))
-            else:
-                ctx_db = context.get("db_path")
-                if isinstance(ctx_db, (str, Path)) and str(ctx_db).strip():
-                    eff_data_dir = Path(str(ctx_db)).parent
+            elif eff_host_db_path is not None:
+                eff_data_dir = eff_host_db_path.parent
         read_only = bool(context.get("read_only"))
         if eff_actor is None:
             ctx_actor = context.get("actor")
@@ -112,6 +129,7 @@ def invoke(
         tool,
         arguments,
         data_dir=eff_data_dir,
+        host_db_path=eff_host_db_path,
         default_actor=eff_actor,
         read_only=read_only,
     )
@@ -133,6 +151,7 @@ def _handle_envelope(envelope: Any, default_data_dir: str | None = None) -> dict
         tool_args = {}
 
     data_dir = default_data_dir if default_data_dir is not None else envelope.get("data_dir")
+    host_db_path = envelope.get("db_path") if isinstance(envelope.get("db_path"), (str, Path)) else None
     actor = envelope.get("actor") if isinstance(envelope.get("actor"), str) else None
     request_id = envelope.get("request_id")
     if "request_id" in envelope and (not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", request_id)):
@@ -145,6 +164,7 @@ def _handle_envelope(envelope: Any, default_data_dir: str | None = None) -> dict
             str(tool_name),
             tool_args,
             data_dir=data_dir,
+            host_db_path=host_db_path,
             default_actor=actor,
             read_only=bool(envelope.get("read_only")),
         ),
